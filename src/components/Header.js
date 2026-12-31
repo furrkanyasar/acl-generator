@@ -1,8 +1,8 @@
 /**
- * Header Component (46px NOC Navbar with Import CLI Action)
+ * Header Component (Accessible Responsive NOC Navbar with Semantic H1 & ARIA State)
  */
 
-import { VENDORS } from '../core/types.js';
+import { VENDORS, escapeHtml } from '../core/types.js';
 import { t, getLanguage } from '../core/i18n.js';
 
 export function renderHeader(container, { vendor, onVendorChange, onLangChange, onOpenTemplates, onOpenImport, onReset }) {
@@ -11,37 +11,37 @@ export function renderHeader(container, { vendor, onVendorChange, onLangChange, 
   container.innerHTML = `
     <header class="header-bar">
       <div class="brand">
-        <div class="brand-icon-box">ACL</div>
-        <div>
-          <span class="brand-title">${t('appName')}</span>
-          <span class="brand-subtitle" style="margin-left:0.5rem;">${t('appSubtitle')}</span>
+        <div class="brand-icon-box" aria-hidden="true">ACL</div>
+        <div class="brand-text">
+          <h1 class="brand-title">${escapeHtml(t('appName'))}</h1>
+          <span class="brand-subtitle">${escapeHtml(t('appSubtitle'))}</span>
         </div>
       </div>
 
       <div class="header-controls">
-        <div class="lang-toggle">
-          <button class="lang-btn ${currentLang === 'tr' ? 'active' : ''}" id="lang-btn-tr">TR</button>
-          <button class="lang-btn ${currentLang === 'en' ? 'active' : ''}" id="lang-btn-en">EN</button>
+        <div class="lang-toggle" role="group" aria-label="${escapeHtml(t('languageGroupLabel'))}">
+          <button type="button" class="lang-btn ${currentLang === 'tr' ? 'active' : ''}" id="lang-btn-tr" aria-pressed="${currentLang === 'tr' ? 'true' : 'false'}">TR</button>
+          <button type="button" class="lang-btn ${currentLang === 'en' ? 'active' : ''}" id="lang-btn-en" aria-pressed="${currentLang === 'en' ? 'true' : 'false'}">EN</button>
         </div>
 
         <div style="margin: 0; min-width: 140px;">
-          <select id="vendor-select" style="height: 32px; padding: 0 0.5rem; font-size: 0.82rem;">
+          <select id="vendor-select" aria-label="${escapeHtml(t('vendorLabel'))}" style="height: 32px; padding: 0 0.5rem; font-size: 0.82rem; width: 100%;">
             <option value="${VENDORS.CISCO}" ${vendor === VENDORS.CISCO ? 'selected' : ''}>Cisco IOS</option>
             <option value="${VENDORS.JUNIPER}" ${vendor === VENDORS.JUNIPER ? 'selected' : ''}>Juniper JunOS</option>
             <option value="${VENDORS.HUAWEI}" ${vendor === VENDORS.HUAWEI ? 'selected' : ''}>Huawei VRP</option>
           </select>
         </div>
 
-        <button id="btn-import" class="btn btn-sm">
-          ${t('importCli')}
+        <button type="button" id="btn-import" class="btn btn-sm">
+          ${escapeHtml(t('importCli'))}
         </button>
 
-        <button id="btn-templates" class="btn btn-sm">
-          ${t('starterTemplates')}
+        <button type="button" id="btn-templates" class="btn btn-sm">
+          ${escapeHtml(t('starterTemplates'))}
         </button>
 
-        <button id="btn-reset" class="btn btn-danger btn-sm">
-          ${t('resetApp')}
+        <button type="button" id="btn-reset" class="btn btn-danger btn-sm">
+          ${escapeHtml(t('resetApp'))}
         </button>
       </div>
     </header>

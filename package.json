@@ -1,0 +1,20 @@
+{
+  "name": "acl-generator",
+  "version": "1.1.0",
+  "description": "Local & air-gapped Cisco IOS, Juniper JunOS, and Huawei VRP ACL generator, static policy analyzer, reverse parser, and packet simulator.",
+  "type": "module",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "test": "node test_runner_node.js && node run_all_release_tests.js",
+    "test:unit": "node test_runner_node.js",
+    "test:release": "node run_all_release_tests.js",
+    "test:coverage": "node tests/check_coverage.mjs",
+    "test:e2e": "node tests/e2e_playwright.mjs",
+    "test:server": "python -m unittest discover -s tests -v",
+    "start": "python server.py"
+  }
+}

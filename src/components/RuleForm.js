@@ -1,16 +1,19 @@
 /**
- * Rule Builder Form Component (Enterprise NOC Edition - Fixed Interactivity)
+ * Rule Builder Form Component (Hardened Validation, XSS-Safe & Clean Draft State)
  */
 
 import { ACTIONS, PROTOCOLS, ADDRESS_TYPES, normalizePort, getCommonPorts, getIcmpTypes, createDefaultRule, escapeHtml } from '../core/types.js';
-import { isValidIp, maskToWildcard } from '../core/wildcard.js';
+import { isValidIp, isValidSubnetMask, maskToWildcard } from '../core/wildcard.js';
 import { t } from '../core/i18n.js';
 
-export function renderRuleForm(container, { aclType, editingRule, onSaveRule, onCancelEdit }) {
+export function renderRuleForm(container, { aclType, editingRule, draftRule = null, onSaveRule, onCancelEdit }) {
   const isExtended = aclType.includes('extended');
-  const rule = editingRule || createDefaultRule();
+  const isEditMode = Boolean(editingRule);
+  const baseRule = draftRule || editingRule || createDefaultRule();
+  const rule = { ...createDefaultRule(baseRule.id || 1), ...baseRule };
 
   const isTcpOrUdp = isExtended && (rule.protocol === PROTOCOLS.TCP || rule.protocol === PROTOCOLS.UDP);
+  const isTcp = isExtended && rule.protocol === PROTOCOLS.TCP;
   const isIcmp = isExtended && rule.protocol === PROTOCOLS.ICMP;
 
   const srcWildcard = rule.srcType === ADDRESS_TYPES.SUBNET ? maskToWildcard(rule.srcMask) : '';
@@ -19,21 +22,22 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
   const commonPorts = getCommonPorts();
   const icmpTypes = getIcmpTypes();
 
+  const safeEditId = escapeHtml(editingRule ? editingRule.id : '');
   const safeSrcIp = escapeHtml(rule.srcIp || '');
   const safeSrcMask = escapeHtml(rule.srcMask || '');
-  const safeSrcPort = escapeHtml(rule.srcPort || '');
-  const safeSrcPortEnd = escapeHtml(rule.srcPortEnd || '');
+  const safeSrcPort = escapeHtml(rule.srcPort ?? '');
+  const safeSrcPortEnd = escapeHtml(rule.srcPortEnd ?? '');
   const safeDstIp = escapeHtml(rule.dstIp || '');
   const safeDstMask = escapeHtml(rule.dstMask || '');
-  const safeDstPort = escapeHtml(rule.dstPort || '');
-  const safeDstPortEnd = escapeHtml(rule.dstPortEnd || '');
+  const safeDstPort = escapeHtml(rule.dstPort ?? '');
+  const safeDstPortEnd = escapeHtml(rule.dstPortEnd ?? '');
   const safeRemark = escapeHtml(rule.remark || '');
 
   container.innerHTML = `
     <div class="card">
       <div class="card-header">
         <div class="card-title">
-          ${editingRule ? `${t('editRuleTitle')} #${editingRule.id}` : t('constructRuleTitle')}
+          ${isEditMode ? `${escapeHtml(t('editRuleTitle'))} #${safeEditId}` : escapeHtml(t('constructRuleTitle'))}
         </div>
       </div>
 
@@ -41,16 +45,16 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
         <div class="form-grid">
           <!-- Action -->
           <div class="form-group">
-            <label for="rule-action">${t('actionLabel')}</label>
+            <label for="rule-action">${escapeHtml(t('actionLabel'))}</label>
             <select id="rule-action">
-              <option value="${ACTIONS.PERMIT}" ${rule.action === ACTIONS.PERMIT ? 'selected' : ''}>${t('permitAction')}</option>
-              <option value="${ACTIONS.DENY}" ${rule.action === ACTIONS.DENY ? 'selected' : ''}>${t('denyAction')}</option>
+              <option value="${ACTIONS.PERMIT}" ${rule.action === ACTIONS.PERMIT ? 'selected' : ''}>${escapeHtml(t('permitAction'))}</option>
+              <option value="${ACTIONS.DENY}" ${rule.action === ACTIONS.DENY ? 'selected' : ''}>${escapeHtml(t('denyAction'))}</option>
             </select>
           </div>
 
           <!-- Protocol -->
           <div class="form-group">
-            <label for="rule-protocol">${t('protocolLabel')} ${!isExtended ? `<span style="color:var(--status-amber);">${t('extendedOnly')}</span>` : ''}</label>
+            <label for="rule-protocol">${escapeHtml(t('protocolLabel'))} ${!isExtended ? `<span style="color:var(--status-amber, #f59e0b);">${escapeHtml(t('extendedOnly'))}</span>` : ''}</label>
             <select id="rule-protocol" ${!isExtended ? 'disabled' : ''}>
               <option value="${PROTOCOLS.IP}" ${rule.protocol === PROTOCOLS.IP ? 'selected' : ''}>IP</option>
               <option value="${PROTOCOLS.TCP}" ${rule.protocol === PROTOCOLS.TCP ? 'selected' : ''}>TCP</option>
@@ -61,52 +65,52 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
 
           <!-- Source Selection -->
           <div class="form-group">
-            <label for="rule-src-type">${t('srcAddrLabel')}</label>
+            <label for="rule-src-type">${escapeHtml(t('srcAddrLabel'))}</label>
             <select id="rule-src-type">
-              <option value="${ADDRESS_TYPES.ANY}" ${rule.srcType === ADDRESS_TYPES.ANY ? 'selected' : ''}>${t('anyAddr')}</option>
-              <option value="${ADDRESS_TYPES.HOST}" ${rule.srcType === ADDRESS_TYPES.HOST ? 'selected' : ''}>${t('singleHost')}</option>
-              <option value="${ADDRESS_TYPES.SUBNET}" ${rule.srcType === ADDRESS_TYPES.SUBNET ? 'selected' : ''}>${t('subnetNet')}</option>
+              <option value="${ADDRESS_TYPES.ANY}" ${rule.srcType === ADDRESS_TYPES.ANY ? 'selected' : ''}>${escapeHtml(t('anyAddr'))}</option>
+              <option value="${ADDRESS_TYPES.HOST}" ${rule.srcType === ADDRESS_TYPES.HOST ? 'selected' : ''}>${escapeHtml(t('singleHost'))}</option>
+              <option value="${ADDRESS_TYPES.SUBNET}" ${rule.srcType === ADDRESS_TYPES.SUBNET ? 'selected' : ''}>${escapeHtml(t('subnetNet'))}</option>
             </select>
           </div>
 
           <div class="form-group ${rule.srcType === ADDRESS_TYPES.ANY ? 'style-hidden' : ''}" id="src-ip-group">
-            <label for="rule-src-ip">${rule.srcType === ADDRESS_TYPES.HOST ? t('hostIpLabel') : t('subnetIpLabel')}</label>
+            <label for="rule-src-ip">${escapeHtml(rule.srcType === ADDRESS_TYPES.HOST ? t('hostIpLabel') : t('subnetIpLabel'))}</label>
             <input type="text" id="rule-src-ip" value="${safeSrcIp}" placeholder="192.168.1.50" />
           </div>
 
           <div class="form-group ${rule.srcType !== ADDRESS_TYPES.SUBNET ? 'style-hidden' : ''}" id="src-mask-group">
-            <label for="rule-src-mask">${t('maskLabel')}</label>
+            <label for="rule-src-mask">${escapeHtml(t('maskLabel'))}</label>
             <input type="text" id="rule-src-mask" value="${safeSrcMask}" placeholder="255.255.255.0 / 24" />
-            <div class="helper-text" id="src-wildcard-preview">${t('wildcardPreview')}: ${srcWildcard || '0.0.0.255'}</div>
+            <div class="helper-text" id="src-wildcard-preview">${escapeHtml(t('wildcardPreview'))}: ${escapeHtml(srcWildcard || '—')}</div>
           </div>
 
           <!-- Source Port Fields (TCP/UDP) -->
           ${isTcpOrUdp ? `
             <div class="form-group">
-              <label for="rule-src-port-op">${t('srcPortOpLabel')}</label>
+              <label for="rule-src-port-op">${escapeHtml(t('srcPortOpLabel'))}</label>
               <select id="rule-src-port-op">
-                <option value="any" ${rule.srcPortOperator === 'any' ? 'selected' : ''}>${t('portAny')}</option>
-                <option value="eq" ${rule.srcPortOperator === 'eq' ? 'selected' : ''}>${t('portEq')}</option>
-                <option value="neq" ${rule.srcPortOperator === 'neq' ? 'selected' : ''}>${t('portNeq')}</option>
-                <option value="gt" ${rule.srcPortOperator === 'gt' ? 'selected' : ''}>${t('portGt')}</option>
-                <option value="lt" ${rule.srcPortOperator === 'lt' ? 'selected' : ''}>${t('portLt')}</option>
-                <option value="range" ${rule.srcPortOperator === 'range' ? 'selected' : ''}>${t('portRange')}</option>
+                <option value="any" ${rule.srcPortOperator === 'any' ? 'selected' : ''}>${escapeHtml(t('portAny'))}</option>
+                <option value="eq" ${rule.srcPortOperator === 'eq' ? 'selected' : ''}>${escapeHtml(t('portEq'))}</option>
+                <option value="neq" ${rule.srcPortOperator === 'neq' ? 'selected' : ''}>${escapeHtml(t('portNeq'))}</option>
+                <option value="gt" ${rule.srcPortOperator === 'gt' ? 'selected' : ''}>${escapeHtml(t('portGt'))}</option>
+                <option value="lt" ${rule.srcPortOperator === 'lt' ? 'selected' : ''}>${escapeHtml(t('portLt'))}</option>
+                <option value="range" ${rule.srcPortOperator === 'range' ? 'selected' : ''}>${escapeHtml(t('portRange'))}</option>
               </select>
             </div>
 
             <div class="form-group ${rule.srcPortOperator === 'any' ? 'style-hidden' : ''}" id="src-port-group">
-              <label for="rule-src-port">${t('portPresetLabel')}</label>
+              <label for="rule-src-port">${escapeHtml(t('portPresetLabel'))}</label>
               ${rule.srcPortOperator === 'range' ? `
                 <div style="display:flex; gap:0.3rem;">
-                  <input type="text" id="rule-src-port" value="${safeSrcPort}" placeholder="${t('portStart') || 'Start'}" style="flex:1" />
-                  <input type="text" id="rule-src-port-end" value="${safeSrcPortEnd}" placeholder="${t('portEnd') || 'End'}" style="flex:1" />
+                  <input type="text" id="rule-src-port" value="${safeSrcPort}" placeholder="${escapeHtml(t('portStart') || 'Start')}" aria-label="${escapeHtml(t('portStart') || 'Start')}" style="flex:1" />
+                  <input type="text" id="rule-src-port-end" value="${safeSrcPortEnd}" placeholder="${escapeHtml(t('portEnd') || 'End')}" aria-label="${escapeHtml(t('portEnd') || 'End')}" style="flex:1" />
                 </div>
               ` : `
                 <div style="display:flex; gap:0.3rem;">
                   <input type="text" id="rule-src-port" value="${safeSrcPort}" placeholder="80" style="flex:1" />
-                  <select id="src-port-preset" style="width:130px;">
-                    <option value="">${t('presetSelect')}</option>
-                    ${commonPorts.map(p => `<option value="${p.value}">${p.name}</option>`).join('')}
+                  <select id="src-port-preset" aria-label="${escapeHtml(t('portPresetLabel'))}" style="width:130px;">
+                    <option value="">${escapeHtml(t('presetSelect'))}</option>
+                    ${commonPorts.map(p => `<option value="${p.value}">${escapeHtml(p.name)}</option>`).join('')}
                   </select>
                 </div>
               `}
@@ -116,53 +120,53 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
           <!-- Destination Selection (Extended Only) -->
           ${isExtended ? `
             <div class="form-group">
-              <label for="rule-dst-type">${t('dstAddrLabel')}</label>
+              <label for="rule-dst-type">${escapeHtml(t('dstAddrLabel'))}</label>
               <select id="rule-dst-type">
-                <option value="${ADDRESS_TYPES.ANY}" ${rule.dstType === ADDRESS_TYPES.ANY ? 'selected' : ''}>${t('anyAddr')}</option>
-                <option value="${ADDRESS_TYPES.HOST}" ${rule.dstType === ADDRESS_TYPES.HOST ? 'selected' : ''}>${t('singleHost')}</option>
-                <option value="${ADDRESS_TYPES.SUBNET}" ${rule.dstType === ADDRESS_TYPES.SUBNET ? 'selected' : ''}>${t('subnetNet')}</option>
+                <option value="${ADDRESS_TYPES.ANY}" ${rule.dstType === ADDRESS_TYPES.ANY ? 'selected' : ''}>${escapeHtml(t('anyAddr'))}</option>
+                <option value="${ADDRESS_TYPES.HOST}" ${rule.dstType === ADDRESS_TYPES.HOST ? 'selected' : ''}>${escapeHtml(t('singleHost'))}</option>
+                <option value="${ADDRESS_TYPES.SUBNET}" ${rule.dstType === ADDRESS_TYPES.SUBNET ? 'selected' : ''}>${escapeHtml(t('subnetNet'))}</option>
               </select>
             </div>
 
             <div class="form-group ${rule.dstType === ADDRESS_TYPES.ANY ? 'style-hidden' : ''}" id="dst-ip-group">
-              <label for="rule-dst-ip">${rule.dstType === ADDRESS_TYPES.HOST ? t('hostIpLabel') : t('subnetIpLabel')}</label>
+              <label for="rule-dst-ip">${escapeHtml(rule.dstType === ADDRESS_TYPES.HOST ? t('hostIpLabel') : t('subnetIpLabel'))}</label>
               <input type="text" id="rule-dst-ip" value="${safeDstIp}" placeholder="10.0.0.1" />
             </div>
 
             <div class="form-group ${rule.dstType !== ADDRESS_TYPES.SUBNET ? 'style-hidden' : ''}" id="dst-mask-group">
-              <label for="rule-dst-mask">${t('maskLabel')}</label>
+              <label for="rule-dst-mask">${escapeHtml(t('maskLabel'))}</label>
               <input type="text" id="rule-dst-mask" value="${safeDstMask}" placeholder="255.255.255.0 / 24" />
-              <div class="helper-text" id="dst-wildcard-preview">${t('wildcardPreview')}: ${dstWildcard || '0.0.0.255'}</div>
+              <div class="helper-text" id="dst-wildcard-preview">${escapeHtml(t('wildcardPreview'))}: ${escapeHtml(dstWildcard || '—')}</div>
             </div>
           ` : ''}
 
           <!-- Destination Port Fields (TCP/UDP) -->
           ${isTcpOrUdp ? `
             <div class="form-group">
-              <label for="rule-dst-port-op">${t('dstPortOpLabel')}</label>
+              <label for="rule-dst-port-op">${escapeHtml(t('dstPortOpLabel'))}</label>
               <select id="rule-dst-port-op">
-                <option value="any" ${rule.dstPortOperator === 'any' ? 'selected' : ''}>${t('portAny')}</option>
-                <option value="eq" ${rule.dstPortOperator === 'eq' ? 'selected' : ''}>${t('portEq')}</option>
-                <option value="neq" ${rule.dstPortOperator === 'neq' ? 'selected' : ''}>${t('portNeq')}</option>
-                <option value="gt" ${rule.dstPortOperator === 'gt' ? 'selected' : ''}>${t('portGt')}</option>
-                <option value="lt" ${rule.dstPortOperator === 'lt' ? 'selected' : ''}>${t('portLt')}</option>
-                <option value="range" ${rule.dstPortOperator === 'range' ? 'selected' : ''}>${t('portRange')}</option>
+                <option value="any" ${rule.dstPortOperator === 'any' ? 'selected' : ''}>${escapeHtml(t('portAny'))}</option>
+                <option value="eq" ${rule.dstPortOperator === 'eq' ? 'selected' : ''}>${escapeHtml(t('portEq'))}</option>
+                <option value="neq" ${rule.dstPortOperator === 'neq' ? 'selected' : ''}>${escapeHtml(t('portNeq'))}</option>
+                <option value="gt" ${rule.dstPortOperator === 'gt' ? 'selected' : ''}>${escapeHtml(t('portGt'))}</option>
+                <option value="lt" ${rule.dstPortOperator === 'lt' ? 'selected' : ''}>${escapeHtml(t('portLt'))}</option>
+                <option value="range" ${rule.dstPortOperator === 'range' ? 'selected' : ''}>${escapeHtml(t('portRange'))}</option>
               </select>
             </div>
 
             <div class="form-group ${rule.dstPortOperator === 'any' ? 'style-hidden' : ''}" id="dst-port-group">
-              <label for="rule-dst-port">${t('portPresetLabel')}</label>
+              <label for="rule-dst-port">${escapeHtml(t('portPresetLabel'))}</label>
               ${rule.dstPortOperator === 'range' ? `
                 <div style="display:flex; gap:0.3rem;">
-                  <input type="text" id="rule-dst-port" value="${safeDstPort}" placeholder="${t('portStart') || 'Start'}" style="flex:1" />
-                  <input type="text" id="rule-dst-port-end" value="${safeDstPortEnd}" placeholder="${t('portEnd') || 'End'}" style="flex:1" />
+                  <input type="text" id="rule-dst-port" value="${safeDstPort}" placeholder="${escapeHtml(t('portStart') || 'Start')}" aria-label="${escapeHtml(t('portStart') || 'Start')}" style="flex:1" />
+                  <input type="text" id="rule-dst-port-end" value="${safeDstPortEnd}" placeholder="${escapeHtml(t('portEnd') || 'End')}" aria-label="${escapeHtml(t('portEnd') || 'End')}" style="flex:1" />
                 </div>
               ` : `
                 <div style="display:flex; gap:0.3rem;">
                   <input type="text" id="rule-dst-port" value="${safeDstPort}" placeholder="80" style="flex:1" />
-                  <select id="dst-port-preset" style="width:130px;">
-                    <option value="">${t('presetSelect')}</option>
-                    ${commonPorts.map(p => `<option value="${p.value}">${p.name}</option>`).join('')}
+                  <select id="dst-port-preset" aria-label="${escapeHtml(t('portPresetLabel'))}" style="width:130px;">
+                    <option value="">${escapeHtml(t('presetSelect'))}</option>
+                    ${commonPorts.map(p => `<option value="${p.value}">${escapeHtml(p.name)}</option>`).join('')}
                   </select>
                 </div>
               `}
@@ -172,9 +176,9 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
           <!-- ICMP Type Field (ICMP) -->
           ${isIcmp ? `
             <div class="form-group">
-              <label for="rule-icmp-type">${t('icmpTypeLabel')}</label>
+              <label for="rule-icmp-type">${escapeHtml(t('icmpTypeLabel'))}</label>
               <select id="rule-icmp-type">
-                ${icmpTypes.map(i => `<option value="${i.value}" ${rule.icmpType === i.value ? 'selected' : ''}>${i.name}</option>`).join('')}
+                ${icmpTypes.map(i => `<option value="${i.value}" ${rule.icmpType === i.value ? 'selected' : ''}>${escapeHtml(i.name)}</option>`).join('')}
               </select>
             </div>
           ` : ''}
@@ -182,23 +186,29 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
           <!-- Remark & Logging Options -->
           <div class="form-group full-width" style="display:flex; gap:1rem; align-items:center;">
             <div style="flex:1">
-              <label for="rule-remark">${t('remarkLabel')}</label>
-              <input type="text" id="rule-remark" value="${safeRemark}" placeholder="Description / comment" />
+              <label for="rule-remark">${escapeHtml(t('remarkLabel'))}</label>
+              <input type="text" id="rule-remark" value="${safeRemark}" placeholder="${escapeHtml(t('remarkPlaceholder'))}" />
             </div>
 
-            <div style="margin-top:1.1rem;">
-              <label style="display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer; font-family:var(--font-mono); font-size:0.75rem;">
+            <div style="margin-top:1.1rem; display:flex; flex-wrap:wrap; gap:1rem; align-items:center; justify-content:center;">
+              ${isTcp ? `
+                <label for="rule-established" class="checkbox-touch-label" style="display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer; font-family:var(--font-mono); font-size:0.75rem;">
+                  <input type="checkbox" id="rule-established" ${rule.established ? 'checked' : ''} />
+                  <span>${escapeHtml(t('tcpEstablishedLabel'))}</span>
+                </label>
+              ` : ''}
+              <label for="rule-log" class="checkbox-touch-label" style="display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer; font-family:var(--font-mono); font-size:0.75rem;">
                 <input type="checkbox" id="rule-log" ${rule.log ? 'checked' : ''} />
-                <span>${t('logMatchesLabel')}</span>
+                <span>${escapeHtml(t('logMatchesLabel'))}</span>
               </label>
             </div>
           </div>
         </div>
 
         <div style="margin-top: 0.6rem; display: flex; gap: 0.4rem; justify-content: flex-end;">
-          ${editingRule ? `<button type="button" id="btn-cancel-rule" class="btn">${t('cancelBtn')}</button>` : ''}
+          ${isEditMode ? `<button type="button" id="btn-cancel-rule" class="btn">${escapeHtml(t('cancelBtn'))}</button>` : ''}
           <button type="submit" class="btn btn-primary">
-            ${editingRule ? t('updateRuleBtn') : t('addRuleBtn')}
+            ${escapeHtml(isEditMode ? t('updateRuleBtn') : t('addRuleBtn'))}
           </button>
         </div>
       </form>
@@ -211,8 +221,9 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
     const prev = document.getElementById(previewId);
     if (el && prev) {
       el.addEventListener('input', (e) => {
-        const wc = maskToWildcard(e.target.value);
-        prev.textContent = `${t('wildcardPreview')}: ${wc || '0.0.0.255'}`;
+        const val = e.target.value;
+        const wc = maskToWildcard(val);
+        prev.textContent = `${t('wildcardPreview')}: ${wc || (val.trim() ? t('invalidBadge') : '—')}`;
       });
     }
   };
@@ -235,9 +246,17 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
   bindPreset('dst-port-preset', 'rule-dst-port');
 
   // Reactive Re-render when Protocol, Address Type, or Port Operator changes
-  const retrigger = () => {
-    const currentRuleData = extractRuleData(rule.id, isExtended);
-    renderRuleForm(container, { aclType, editingRule: currentRuleData, onSaveRule, onCancelEdit });
+  // Keeps editingRule intact AND restores keyboard focus to the triggering control!
+  const retrigger = (e) => {
+    const triggerId = (e && e.target && e.target.id) || (document.activeElement && document.activeElement.id) || '';
+    const currentRuleData = extractRuleData(rule, isExtended);
+    renderRuleForm(container, { aclType, editingRule, draftRule: currentRuleData, onSaveRule, onCancelEdit });
+    if (triggerId) {
+      const nextFocusEl = document.getElementById(triggerId);
+      if (nextFocusEl && typeof nextFocusEl.focus === 'function') {
+        nextFocusEl.focus();
+      }
+    }
   };
 
   document.getElementById('rule-protocol')?.addEventListener('change', retrigger);
@@ -252,81 +271,151 @@ export function renderRuleForm(container, { aclType, editingRule, onSaveRule, on
 
   document.getElementById('rule-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    const finalRule = extractRuleData(rule.id, isExtended);
+    const finalRule = extractRuleData(rule, isExtended);
 
-    // Reset previous error outlines
-    ['rule-src-ip', 'rule-dst-ip', 'rule-src-port', 'rule-src-port-end', 'rule-dst-port', 'rule-dst-port-end'].forEach(id => {
+    const fieldIds = [
+      'rule-src-ip', 'rule-src-mask', 'rule-dst-ip', 'rule-dst-mask',
+      'rule-src-port', 'rule-src-port-end', 'rule-dst-port', 'rule-dst-port-end'
+    ];
+    fieldIds.forEach(id => {
       const el = document.getElementById(id);
-      if (el) el.style.borderColor = '';
+      if (el) {
+        el.style.borderColor = '';
+        el.removeAttribute('aria-invalid');
+      }
     });
 
     let invalidFieldId = null;
 
-    // Client-side Validation Guard
+    // Source IP & Mask Validation
     if (finalRule.srcType === ADDRESS_TYPES.HOST || finalRule.srcType === ADDRESS_TYPES.SUBNET) {
       if (!finalRule.srcIp || !isValidIp(finalRule.srcIp)) {
         invalidFieldId = 'rule-src-ip';
       }
     }
-    if (!invalidFieldId && (finalRule.dstType === ADDRESS_TYPES.HOST || finalRule.dstType === ADDRESS_TYPES.SUBNET)) {
+    if (!invalidFieldId && finalRule.srcType === ADDRESS_TYPES.SUBNET) {
+      if (!finalRule.srcMask || !isValidSubnetMask(finalRule.srcMask)) {
+        invalidFieldId = 'rule-src-mask';
+      }
+    }
+
+    // Destination IP & Mask Validation (Extended Only)
+    if (!invalidFieldId && isExtended && (finalRule.dstType === ADDRESS_TYPES.HOST || finalRule.dstType === ADDRESS_TYPES.SUBNET)) {
       if (!finalRule.dstIp || !isValidIp(finalRule.dstIp)) {
         invalidFieldId = 'rule-dst-ip';
       }
     }
-    if (!invalidFieldId && finalRule.srcPort && normalizePort(finalRule.srcPort) === null) {
-      invalidFieldId = 'rule-src-port';
+    if (!invalidFieldId && isExtended && finalRule.dstType === ADDRESS_TYPES.SUBNET) {
+      if (!finalRule.dstMask || !isValidSubnetMask(finalRule.dstMask)) {
+        invalidFieldId = 'rule-dst-mask';
+      }
     }
-    if (!invalidFieldId && finalRule.srcPortEnd && normalizePort(finalRule.srcPortEnd) === null) {
-      invalidFieldId = 'rule-src-port-end';
+
+    // Strict Port Validation (only for active TCP/UDP operators !== 'any')
+    const validatePortGroup = (op, portVal, portEndVal, portId, portEndId) => {
+      if (!op || op === 'any') return null;
+      const p1 = normalizePort(portVal);
+      if (p1 === null) return portId;
+      if (op === 'gt' && p1 >= 65535) return portId;
+      if (op === 'lt' && p1 <= 0) return portId;
+      if (op === 'range') {
+        const p2 = normalizePort(portEndVal);
+        if (p2 === null || p1 > p2) return portEndId;
+      }
+      return null;
+    };
+
+    const finalIsTcpUdp = isExtended && (finalRule.protocol === PROTOCOLS.TCP || finalRule.protocol === PROTOCOLS.UDP);
+    if (!invalidFieldId && finalIsTcpUdp) {
+      invalidFieldId = validatePortGroup(
+        finalRule.srcPortOperator, finalRule.srcPort, finalRule.srcPortEnd,
+        'rule-src-port', 'rule-src-port-end'
+      );
     }
-    if (!invalidFieldId && finalRule.dstPort && normalizePort(finalRule.dstPort) === null) {
-      invalidFieldId = 'rule-dst-port';
-    }
-    if (!invalidFieldId && finalRule.dstPortEnd && normalizePort(finalRule.dstPortEnd) === null) {
-      invalidFieldId = 'rule-dst-port-end';
+    if (!invalidFieldId && finalIsTcpUdp) {
+      invalidFieldId = validatePortGroup(
+        finalRule.dstPortOperator, finalRule.dstPort, finalRule.dstPortEnd,
+        'rule-dst-port', 'rule-dst-port-end'
+      );
     }
 
     if (invalidFieldId) {
       const el = document.getElementById(invalidFieldId);
       if (el) {
-        el.style.borderColor = 'var(--status-red)';
+        el.style.borderColor = 'var(--status-red, #ef4444)';
+        el.setAttribute('aria-invalid', 'true');
         el.focus();
       }
       alert(t('invalidFormWarning'));
       return;
     }
 
+    // Normalize valid ports to canonical numeric strings on save to prevent alias/injection leakage
+    if (finalIsTcpUdp) {
+      if (finalRule.srcPortOperator !== 'any') {
+        finalRule.srcPort = String(normalizePort(finalRule.srcPort));
+        finalRule.srcPortEnd = finalRule.srcPortOperator === 'range' ? String(normalizePort(finalRule.srcPortEnd)) : '';
+      }
+      if (finalRule.dstPortOperator !== 'any') {
+        finalRule.dstPort = String(normalizePort(finalRule.dstPort));
+        finalRule.dstPortEnd = finalRule.dstPortOperator === 'range' ? String(normalizePort(finalRule.dstPortEnd)) : '';
+      }
+    }
+
     onSaveRule(finalRule);
   });
 }
 
-function extractRuleData(id, isExtended) {
-  const getVal = id => document.getElementById(id)?.value || '';
+function extractRuleData(baseRule, isExtended) {
+  const getVal = id => {
+    const el = document.getElementById(id);
+    return el ? el.value.trim() : '';
+  };
   const getCheck = id => document.getElementById(id)?.checked || false;
 
-  const srcType = getVal('rule-src-type');
-  const dstType = getVal('rule-dst-type');
+  const protocol = isExtended ? (getVal('rule-protocol') || PROTOCOLS.IP) : PROTOCOLS.IP;
+  const isTcpUdp = isExtended && (protocol === PROTOCOLS.TCP || protocol === PROTOCOLS.UDP);
+  const isIcmp = isExtended && protocol === PROTOCOLS.ICMP;
+
+  const srcType = getVal('rule-src-type') || ADDRESS_TYPES.ANY;
+  const srcIp = srcType === ADDRESS_TYPES.ANY ? '' : getVal('rule-src-ip');
+  const srcMask = srcType === ADDRESS_TYPES.SUBNET ? getVal('rule-src-mask') : '';
+  const srcWildcard = srcType === ADDRESS_TYPES.SUBNET ? maskToWildcard(srcMask) : '';
+
+  const dstType = isExtended ? (getVal('rule-dst-type') || ADDRESS_TYPES.ANY) : ADDRESS_TYPES.ANY;
+  const dstIp = (isExtended && dstType !== ADDRESS_TYPES.ANY) ? getVal('rule-dst-ip') : '';
+  const dstMask = (isExtended && dstType === ADDRESS_TYPES.SUBNET) ? getVal('rule-dst-mask') : '';
+  const dstWildcard = (isExtended && dstType === ADDRESS_TYPES.SUBNET) ? maskToWildcard(dstMask) : '';
+
+  const srcPortOperator = isTcpUdp ? (getVal('rule-src-port-op') || 'any') : 'any';
+  const srcPort = (isTcpUdp && srcPortOperator !== 'any') ? getVal('rule-src-port') : '';
+  const srcPortEnd = (isTcpUdp && srcPortOperator === 'range') ? getVal('rule-src-port-end') : '';
+
+  const dstPortOperator = isTcpUdp ? (getVal('rule-dst-port-op') || 'any') : 'any';
+  const dstPort = (isTcpUdp && dstPortOperator !== 'any') ? getVal('rule-dst-port') : '';
+  const dstPortEnd = (isTcpUdp && dstPortOperator === 'range') ? getVal('rule-dst-port-end') : '';
 
   return {
-    id,
-    enabled: true,
+    id: baseRule.id,
+    enabled: baseRule.enabled !== undefined ? Boolean(baseRule.enabled) : true,
     action: getVal('rule-action') || ACTIONS.PERMIT,
-    protocol: isExtended ? (getVal('rule-protocol') || PROTOCOLS.IP) : PROTOCOLS.IP,
-    srcType: srcType || ADDRESS_TYPES.ANY,
-    srcIp: getVal('rule-src-ip'),
-    srcMask: getVal('rule-src-mask'),
-    srcWildcard: srcType === ADDRESS_TYPES.SUBNET ? maskToWildcard(getVal('rule-src-mask')) : '',
-    srcPortOperator: getVal('rule-src-port-op') || 'any',
-    srcPort: getVal('rule-src-port'),
-    srcPortEnd: getVal('rule-src-port-end'),
-    dstType: dstType || ADDRESS_TYPES.ANY,
-    dstIp: getVal('rule-dst-ip'),
-    dstMask: getVal('rule-dst-mask'),
-    dstWildcard: dstType === ADDRESS_TYPES.SUBNET ? maskToWildcard(getVal('rule-dst-mask')) : '',
-    dstPortOperator: getVal('rule-dst-port-op') || 'any',
-    dstPort: getVal('rule-dst-port'),
-    dstPortEnd: getVal('rule-dst-port-end'),
-    icmpType: getVal('rule-icmp-type') || 'any',
+    protocol,
+    srcType,
+    srcIp,
+    srcMask,
+    srcWildcard,
+    srcPortOperator,
+    srcPort,
+    srcPortEnd,
+    dstType,
+    dstIp,
+    dstMask,
+    dstWildcard,
+    dstPortOperator,
+    dstPort,
+    dstPortEnd,
+    icmpType: isIcmp ? (getVal('rule-icmp-type') || 'any') : 'any',
+    established: (isExtended && protocol === PROTOCOLS.TCP) ? getCheck('rule-established') : false,
     log: getCheck('rule-log'),
     remark: getVal('rule-remark')
   };

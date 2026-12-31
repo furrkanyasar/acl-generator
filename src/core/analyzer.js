@@ -1,83 +1,111 @@
 /**
- * ACL Analyzer & Static Security Risk Engine (Multi-Dimensional Analysis & Risk Engine)
+ * ACL Analyzer & Static Security Risk Engine
+ * (Vendor/Standard-Aware, Generalization vs. Correlation Separation, Exact Bitwise & Port Set Algebra)
  */
 
-import { ACL_TYPES, ACTIONS, PROTOCOLS, ADDRESS_TYPES, normalizePort } from './types.js';
+import { ACL_TYPES, ACTIONS, PROTOCOLS, ADDRESS_TYPES, VENDORS, normalizePort } from './types.js';
 import { isValidIp, ipToInt, maskToWildcard, cidrToSubnetInt } from './wildcard.js';
 import { t } from './i18n.js';
 
 function isIpInSubnet(ip, subnetIp, subnetMask) {
   if (!isValidIp(ip) || !isValidIp(subnetIp)) return false;
   let maskInt = null;
-  const str = subnetMask ? subnetMask.toString().trim().replace(/^\//, '') : '';
-  if (/^\d+$/.test(str)) {
-    maskInt = cidrToSubnetInt(parseInt(str, 10));
-  } else if (isValidIp(str)) {
-    maskInt = ipToInt(str);
+  if (subnetMask !== null && subnetMask !== undefined) {
+    const str = String(subnetMask).trim().replace(/^\//, '');
+    if (/^\d+$/.test(str)) {
+      maskInt = cidrToSubnetInt(str);
+    } else if (isValidIp(str)) {
+      const wc = maskToWildcard(str);
+      if (wc) maskInt = (~ipToInt(wc)) >>> 0;
+    }
   }
   if (maskInt === null) return false;
-  return ((ipToInt(ip) & maskInt) >>> 0) === ((ipToInt(subnetIp) & maskInt) >>> 0);
+  return (((ipToInt(ip) & maskInt) >>> 0) === ((ipToInt(subnetIp) & maskInt) >>> 0));
 }
 
-function normalizeAddress(type, ip, mask) {
-  if (type === ADDRESS_TYPES.ANY) {
-    return { type: ADDRESS_TYPES.ANY, ip: '', mask: '' };
+function resolveEffectiveWildcard(mask, rawWildcard) {
+  const hasExplicitMask = mask !== null && mask !== undefined && String(mask).trim() !== '';
+  if (hasExplicitMask) {
+    return maskToWildcard(mask);
+  }
+  if (rawWildcard && isValidIp(rawWildcard)) return rawWildcard.trim();
+  return '';
+}
+
+function normalizeAddress(type, ip, mask, rawWildcard = '') {
+  if (!type || type === ADDRESS_TYPES.ANY) {
+    return { type: ADDRESS_TYPES.ANY, ip: '', mask: '', wildcard: '255.255.255.255' };
   }
   if (type === ADDRESS_TYPES.HOST) {
-    return { type: ADDRESS_TYPES.HOST, ip: ip ? ip.trim() : '', mask: '255.255.255.255' };
+    return { type: ADDRESS_TYPES.HOST, ip: ip ? ip.trim() : '', mask: '255.255.255.255', wildcard: '0.0.0.0' };
   }
   if (type === ADDRESS_TYPES.SUBNET) {
-    const w = maskToWildcard(mask);
-    if (w === '0.0.0.0' || mask === '255.255.255.255' || mask === '32' || mask === '/32') {
-      return { type: ADDRESS_TYPES.HOST, ip: ip ? ip.trim() : '', mask: '255.255.255.255' };
+    const w = resolveEffectiveWildcard(mask, rawWildcard);
+    if (w === '255.255.255.255') {
+      return { type: ADDRESS_TYPES.ANY, ip: '', mask: '0.0.0.0', wildcard: '255.255.255.255' };
     }
-    return { type: ADDRESS_TYPES.SUBNET, ip: ip ? ip.trim() : '', mask: mask || '' };
+    if (w === '0.0.0.0') {
+      return { type: ADDRESS_TYPES.HOST, ip: ip ? ip.trim() : '', mask: '255.255.255.255', wildcard: '0.0.0.0' };
+    }
+    return { type: ADDRESS_TYPES.SUBNET, ip: ip ? ip.trim() : '', mask: mask || '', wildcard: w };
   }
-  return { type, ip, mask };
+  return { type, ip: ip || '', mask: mask || '', wildcard: rawWildcard || '' };
 }
 
-function isIpSubsumed(aType, aIp, aMask, bType, bIp, bMask) {
-  const normA = normalizeAddress(aType, aIp, aMask);
-  const normB = normalizeAddress(bType, bIp, bMask);
+function isIpSubsumed(aType, aIp, aMask, aWild, bType, bIp, bMask, bWild) {
+  const normA = normalizeAddress(aType, aIp, aMask, aWild);
+  const normB = normalizeAddress(bType, bIp, bMask, bWild);
 
   if (normA.type === ADDRESS_TYPES.ANY) return true;
+  if (normB.type === ADDRESS_TYPES.ANY) return false;
 
   if (normA.type === ADDRESS_TYPES.HOST && normB.type === ADDRESS_TYPES.HOST) {
     return isValidIp(normA.ip) && isValidIp(normB.ip) && normA.ip === normB.ip;
   }
 
   if (normA.type === ADDRESS_TYPES.SUBNET && normB.type === ADDRESS_TYPES.HOST) {
-    if (!isValidIp(normA.ip) || !isValidIp(normB.ip)) return false;
-    return isIpInSubnet(normB.ip, normA.ip, normA.mask);
+    if (!isValidIp(normA.ip) || !isValidIp(normB.ip) || !normA.wildcard) return false;
+    const aWildInt = ipToInt(normA.wildcard);
+    const aIpInt = ipToInt(normA.ip);
+    const bIpInt = ipToInt(normB.ip);
+    return (((bIpInt & ~aWildInt) >>> 0) === ((aIpInt & ~aWildInt) >>> 0));
   }
 
   if (normA.type === ADDRESS_TYPES.SUBNET && normB.type === ADDRESS_TYPES.SUBNET) {
-    if (!isValidIp(normA.ip) || !isValidIp(normB.ip)) return false;
-    const aWildcard = maskToWildcard(normA.mask);
-    const bWildcard = maskToWildcard(normB.mask);
-    if (!aWildcard || !bWildcard) return false;
-    
-    const aWildInt = ipToInt(aWildcard);
-    const bWildInt = ipToInt(bWildcard);
+    if (!isValidIp(normA.ip) || !isValidIp(normB.ip) || !normA.wildcard || !normB.wildcard) return false;
+    const aWildInt = ipToInt(normA.wildcard);
+    const bWildInt = ipToInt(normB.wildcard);
     const aIpInt = ipToInt(normA.ip);
     const bIpInt = ipToInt(normB.ip);
 
-    const bSubnetFitsInA = ((bIpInt & ~aWildInt) >>> 0) === ((aIpInt & ~aWildInt) >>> 0);
-    const aIsBroader = ((aWildInt & bWildInt) >>> 0) === bWildInt;
+    const bSubnetFitsInA = (((bIpInt & ~aWildInt) >>> 0) === ((aIpInt & ~aWildInt) >>> 0));
+    const aIsBroader = (((aWildInt & bWildInt) >>> 0) === bWildInt);
     return bSubnetFitsInA && aIsBroader;
   }
 
   return false;
 }
 
-function checkIpOverlap(aType, aIp, aMask, bType, bIp, bMask) {
-  const normA = normalizeAddress(aType, aIp, aMask);
-  const normB = normalizeAddress(bType, bIp, bMask);
+/**
+ * Exact bitwise IP set intersection check — supports hosts, contiguous subnets, AND non-contiguous wildcards.
+ */
+function checkIpOverlap(aType, aIp, aMask, aWild, bType, bIp, bMask, bWild) {
+  const normA = normalizeAddress(aType, aIp, aMask, aWild);
+  const normB = normalizeAddress(bType, bIp, bMask, bWild);
 
   if (normA.type === ADDRESS_TYPES.ANY || normB.type === ADDRESS_TYPES.ANY) return true;
-  if (isIpSubsumed(normA.type, normA.ip, normA.mask, normB.type, normB.ip, normB.mask)) return true;
-  if (isIpSubsumed(normB.type, normB.ip, normB.mask, normA.type, normA.ip, normA.mask)) return true;
-  return false;
+  if (!isValidIp(normA.ip) || !isValidIp(normB.ip)) return false;
+  if (!normA.wildcard || !normB.wildcard) return false;
+
+  const aIpInt = ipToInt(normA.ip);
+  const bIpInt = ipToInt(normB.ip);
+  const aWildInt = ipToInt(normA.wildcard);
+  const bWildInt = ipToInt(normB.wildcard);
+
+  // Two wildcard-masked address sets intersect iff fixed bits in BOTH masks agree:
+  // ((aIp ^ bIp) & ~(aWild | bWild)) === 0
+  const fixedMask = (~(aWildInt | bWildInt)) >>> 0;
+  return (((aIpInt ^ bIpInt) & fixedMask) >>> 0) === 0;
 }
 
 function isProtocolSubsumed(aProto, bProto) {
@@ -90,54 +118,62 @@ function checkProtocolOverlap(aProto, bProto) {
   return aProto === bProto;
 }
 
-function getPortInterval(op, port, portEnd) {
-  if (!op || op === 'any') return { start: 1, end: 65535 };
-  const p1 = normalizePort(port);
-  if (p1 === null) return { start: 1, end: 65535 };
+/**
+ * Exact finite interval-union representation of port sets over [0, 65535].
+ * Handles empty sets (gt 65535, lt 0), port 0, and 'neq P' -> [[0, P-1], [P+1, 65535]].
+ */
+function getPortIntervals(op, port, portEnd) {
+  const normOp = (op || 'any').toString().trim().toLowerCase();
+  if (normOp === 'any') return [[0, 65535]];
 
-  if (op === 'eq') return { start: p1, end: p1 };
-  if (op === 'gt') return { start: Math.min(65535, p1 + 1), end: 65535 };
-  if (op === 'lt') return { start: 1, end: Math.max(1, p1 - 1) };
-  if (op === 'range' && portEnd) {
+  const p1 = normalizePort(port);
+  if (p1 === null) return [];
+
+  if (normOp === 'eq') return [[p1, p1]];
+  if (normOp === 'gt') return p1 >= 65535 ? [] : [[p1 + 1, 65535]];
+  if (normOp === 'lt') return p1 <= 0 ? [] : [[0, p1 - 1]];
+  if (normOp === 'range') {
     const p2 = normalizePort(portEnd);
-    if (p2 !== null) return { start: Math.min(p1, p2), end: Math.max(p1, p2) };
+    if (p2 === null) return [];
+    return [[Math.min(p1, p2), Math.max(p1, p2)]];
   }
-  if (op === 'neq') return { start: 1, end: 65535, neq: p1 };
-  return { start: p1, end: p1 };
+  if (normOp === 'neq') {
+    const intervals = [];
+    if (p1 > 0) intervals.push([0, p1 - 1]);
+    if (p1 < 65535) intervals.push([p1 + 1, 65535]);
+    return intervals;
+  }
+  return [];
 }
 
 function isPortSubsumed(aOp, aPort, aPortEnd, bOp, bPort, bPortEnd) {
-  if (aOp === 'neq') {
-    const pA = normalizePort(aPort);
-    if (bOp === 'neq') return pA === normalizePort(bPort);
-    const intB = getPortInterval(bOp, bPort, bPortEnd);
-    return pA !== null && (pA < intB.start || pA > intB.end);
-  }
-  if (bOp === 'neq') return !aOp || aOp === 'any';
-  const intA = getPortInterval(aOp, aPort, aPortEnd);
-  const intB = getPortInterval(bOp, bPort, bPortEnd);
-  return intA.start <= intB.start && intA.end >= intB.end;
+  const setA = getPortIntervals(aOp, aPort, aPortEnd);
+  const setB = getPortIntervals(bOp, bPort, bPortEnd);
+  if (setB.length === 0) return false; // Empty/invalid lower port condition is not meaningfully shadowed
+  if (setA.length === 0) return false;
+
+  // Every interval [bStart, bEnd] in B must be completely covered by intervals in A
+  return setB.every(([bStart, bEnd]) => {
+    let cursor = bStart;
+    for (const [aStart, aEnd] of setA) {
+      if (aEnd < cursor) continue;
+      if (aStart > cursor) return false;
+      cursor = aEnd + 1;
+      if (cursor > bEnd) return true;
+    }
+    return cursor > bEnd;
+  });
 }
 
 function checkPortOverlap(aOp, aPort, aPortEnd, bOp, bPort, bPortEnd) {
-  if (aOp === 'neq' || bOp === 'neq') {
-    const pA = aOp === 'neq' ? normalizePort(aPort) : null;
-    const pB = bOp === 'neq' ? normalizePort(bPort) : null;
-    if (pA !== null && pB !== null) return true;
-    if (pA !== null) {
-      const intB = getPortInterval(bOp, bPort, bPortEnd);
-      return intB.start !== pA || intB.end !== pA;
-    }
-    if (pB !== null) {
-      const intA = getPortInterval(aOp, aPort, aPortEnd);
-      return intA.start !== pB || intA.end !== pB;
+  const setA = getPortIntervals(aOp, aPort, aPortEnd);
+  const setB = getPortIntervals(bOp, bPort, bPortEnd);
+  for (const [aS, aE] of setA) {
+    for (const [bS, bE] of setB) {
+      if (Math.max(aS, bS) <= Math.min(aE, bE)) return true;
     }
   }
-  const intA = getPortInterval(aOp, aPort, aPortEnd);
-  const intB = getPortInterval(bOp, bPort, bPortEnd);
-  const startMax = Math.max(intA.start, intB.start);
-  const endMin = Math.min(intA.end, intB.end);
-  return startMax <= endMin;
+  return false;
 }
 
 function isIcmpSubsumed(aIcmp, bIcmp) {
@@ -150,20 +186,119 @@ function checkIcmpOverlap(aIcmp, bIcmp) {
   return aIcmp === bIcmp;
 }
 
-export function analyzeACL(aclConfig, rules) {
+function ruleSubsumes(a, b, isStandard) {
+  const srcSub = isIpSubsumed(
+    a.srcType, a.srcIp, a.srcMask, a.srcWildcard,
+    b.srcType, b.srcIp, b.srcMask, b.srcWildcard
+  );
+  if (isStandard) return srcSub;
+
+  const protoSub = isProtocolSubsumed(a.protocol, b.protocol);
+  if (!protoSub || !srcSub) return false;
+
+  const dstSub = isIpSubsumed(
+    a.dstType, a.dstIp, a.dstMask, a.dstWildcard,
+    b.dstType, b.dstIp, b.dstMask, b.dstWildcard
+  );
+  if (!dstSub) return false;
+
+  // Port subsumption only when upper rule restricts TCP/UDP ports (IP subsumes all L4 ports)
+  const aIsTcpUdp = a.protocol === PROTOCOLS.TCP || a.protocol === PROTOCOLS.UDP;
+  const bIsTcpUdp = b.protocol === PROTOCOLS.TCP || b.protocol === PROTOCOLS.UDP;
+  let srcPortSub = true;
+  let dstPortSub = true;
+  if (aIsTcpUdp && bIsTcpUdp) {
+    srcPortSub = isPortSubsumed(a.srcPortOperator, a.srcPort, a.srcPortEnd, b.srcPortOperator, b.srcPort, b.srcPortEnd);
+    dstPortSub = isPortSubsumed(a.dstPortOperator, a.dstPort, a.dstPortEnd, b.dstPortOperator, b.dstPort, b.dstPortEnd);
+  }
+
+  const icmpSub = (a.protocol === PROTOCOLS.ICMP && b.protocol === PROTOCOLS.ICMP)
+    ? isIcmpSubsumed(a.icmpType, b.icmpType)
+    : true;
+
+  // A TCP 'established' rule matches ONLY ACK/RST packets and therefore does NOT subsume a non-established rule (which also matches SYN)!
+  const estabSub = (a.protocol === PROTOCOLS.TCP && a.established)
+    ? Boolean(b.protocol === PROTOCOLS.TCP && b.established)
+    : true;
+
+  return srcPortSub && dstPortSub && icmpSub && estabSub;
+}
+
+function rulesOverlap(a, b, isStandard) {
+  const srcOv = checkIpOverlap(
+    a.srcType, a.srcIp, a.srcMask, a.srcWildcard,
+    b.srcType, b.srcIp, b.srcMask, b.srcWildcard
+  );
+  if (isStandard) return srcOv;
+
+  const protoOv = checkProtocolOverlap(a.protocol, b.protocol);
+  if (!protoOv || !srcOv) return false;
+
+  const dstOv = checkIpOverlap(
+    a.dstType, a.dstIp, a.dstMask, a.dstWildcard,
+    b.dstType, b.dstIp, b.dstMask, b.dstWildcard
+  );
+  if (!dstOv) return false;
+
+  const bothTcpUdp = (a.protocol === PROTOCOLS.TCP || a.protocol === PROTOCOLS.UDP) &&
+    (b.protocol === PROTOCOLS.TCP || b.protocol === PROTOCOLS.UDP);
+  const srcPortOv = bothTcpUdp
+    ? checkPortOverlap(a.srcPortOperator, a.srcPort, a.srcPortEnd, b.srcPortOperator, b.srcPort, b.srcPortEnd)
+    : true;
+  const dstPortOv = bothTcpUdp
+    ? checkPortOverlap(a.dstPortOperator, a.dstPort, a.dstPortEnd, b.dstPortOperator, b.dstPort, b.dstPortEnd)
+    : true;
+  const icmpOv = (a.protocol === PROTOCOLS.ICMP && b.protocol === PROTOCOLS.ICMP)
+    ? checkIcmpOverlap(a.icmpType, b.icmpType)
+    : true;
+
+  return srcPortOv && dstPortOv && icmpOv;
+}
+
+export function analyzeACL(aclConfig = {}, rules = []) {
+  const safeConfig = aclConfig || {};
+  const safeRules = Array.isArray(rules) ? rules : [];
   const warnings = [];
 
-  // 1. Implicit Deny Warning
-  warnings.push({
-    id: 'implicit-deny',
-    type: 'warning',
-    severity: 'important',
-    title: t('implicitDenyTitle'),
-    message: t('implicitDenyMsg')
-  });
+  const aclType = safeConfig.type || ACL_TYPES.EXTENDED_NAMED;
+  const isStandard = aclType === ACL_TYPES.STANDARD_NUMBERED || aclType === ACL_TYPES.STANDARD_NAMED;
+  const vendor = String(safeConfig.vendor || VENDORS.CISCO).trim().toLowerCase();
+
+  const indexedRules = safeRules.map((r, index) => ({ ...r, originalIndex: index + 1 }));
+  const activeRules = indexedRules.filter(r => r && r.enabled);
+
+  // 1. Default Policy / Implicit Deny Warning (Vendor-Aware!)
+  if (vendor === VENDORS.HUAWEI) {
+    const lastActive = activeRules[activeRules.length - 1];
+    const hasExplicitCatchAllDeny = Boolean(
+      lastActive &&
+      lastActive.action === ACTIONS.DENY &&
+      (!lastActive.srcType || lastActive.srcType === ADDRESS_TYPES.ANY) &&
+      (isStandard || (
+        (lastActive.protocol === PROTOCOLS.IP) &&
+        (!lastActive.dstType || lastActive.dstType === ADDRESS_TYPES.ANY)
+      ))
+    );
+    warnings.push({
+      id: hasExplicitCatchAllDeny ? 'implicit-deny' : 'huawei-fail-open',
+      type: hasExplicitCatchAllDeny ? 'info' : 'danger',
+      severity: hasExplicitCatchAllDeny ? 'info' : 'error',
+      title: hasExplicitCatchAllDeny ? t('huaweiExplicitDenyTitle') : t('huaweiFailOpenTitle'),
+      message: hasExplicitCatchAllDeny
+        ? t('huaweiExplicitDenyMsg')
+        : t('huaweiDefaultPermitMsg')
+    });
+  } else {
+    warnings.push({
+      id: 'implicit-deny',
+      type: 'warning',
+      severity: 'important',
+      title: t('implicitDenyTitle'),
+      message: t('implicitDenyMsg')
+    });
+  }
 
   // 2. Best Practice Placement Advice
-  const isStandard = aclConfig.type === ACL_TYPES.STANDARD_NUMBERED || aclConfig.type === ACL_TYPES.STANDARD_NAMED;
   warnings.push({
     id: 'placement-advice',
     type: 'tip',
@@ -172,65 +307,116 @@ export function analyzeACL(aclConfig, rules) {
     message: isStandard ? t('standardPlacementMsg') : t('extendedPlacementMsg')
   });
 
-  // 3. Interface Direction Note
-  if (aclConfig.interfaceName) {
-    const dirText = aclConfig.interfaceDirection === 'in'
-      ? `${t('inboundDesc')} (${aclConfig.interfaceName})`
-      : `${t('outboundDesc')} (${aclConfig.interfaceName})`;
-    
+  // 3. Interface Direction Note (null-safe & normalized across in/inbound/input)
+  if (safeConfig.interfaceName) {
+    const rawDir = String(safeConfig.interfaceDirection || 'in').trim().toLowerCase();
+    const isInbound = rawDir === 'in' || rawDir === 'inbound' || rawDir === 'input';
+    const dirLabel = isInbound ? 'IN' : 'OUT';
+    const dirText = isInbound
+      ? `${t('inboundDesc')} (${safeConfig.interfaceName})`
+      : `${t('outboundDesc')} (${safeConfig.interfaceName})`;
+
     warnings.push({
       id: 'interface-direction',
       type: 'info',
       severity: 'info',
-      title: `${t('interfaceDirTitle')} (${aclConfig.interfaceDirection.toUpperCase()})`,
+      title: `${t('interfaceDirTitle')} (${dirLabel})`,
       message: dirText
     });
   }
 
-  // Map each rule to its original 1-based ACE index in the input array
-  const indexedRules = rules.map((r, index) => ({ ...r, originalIndex: index + 1 }));
-  const activeRules = indexedRules.filter(r => r.enabled);
+  const DANGEROUS_PORTS = [22, 23, 135, 137, 138, 139, 445, 1433, 3306, 3389, 5432];
 
   for (let i = 0; i < activeRules.length; i++) {
     const prevRule = activeRules[i];
 
-    // Static Security Risk Assessment
+    // Static Security Risk Assessment (Semantic & Port-Operator Aware)
     if (prevRule.action === ACTIONS.PERMIT) {
-      // High Risk: Permit IP Any Any
-      if (prevRule.protocol === PROTOCOLS.IP && prevRule.srcType === ADDRESS_TYPES.ANY && prevRule.dstType === ADDRESS_TYPES.ANY) {
+      const normSrc = normalizeAddress(prevRule.srcType, prevRule.srcIp, prevRule.srcMask, prevRule.srcWildcard);
+      const normDst = normalizeAddress(prevRule.dstType, prevRule.dstIp, prevRule.dstMask, prevRule.dstWildcard);
+
+      // High Risk: Unrestricted Permit (Standard: permit any; Extended: permit ip/tcp/udp any any without port/established filter)
+      const isAnyAnyIp = isStandard
+        ? normSrc.type === ADDRESS_TYPES.ANY
+        : (
+            (prevRule.protocol === PROTOCOLS.IP && normSrc.type === ADDRESS_TYPES.ANY && normDst.type === ADDRESS_TYPES.ANY) ||
+            ((prevRule.protocol === PROTOCOLS.TCP || prevRule.protocol === PROTOCOLS.UDP) &&
+              !(prevRule.protocol === PROTOCOLS.TCP && prevRule.established) &&
+              normSrc.type === ADDRESS_TYPES.ANY &&
+              normDst.type === ADDRESS_TYPES.ANY &&
+              (!prevRule.dstPortOperator || prevRule.dstPortOperator === 'any') &&
+              (!prevRule.srcPortOperator || prevRule.srcPortOperator === 'any'))
+          );
+
+      if (isAnyAnyIp) {
+        const scopeDesc = isStandard ? 'ANY' : `${prevRule.protocol.toUpperCase()} ANY -> ANY`;
         warnings.push({
           id: `risk-any-any-${prevRule.id}`,
           type: 'danger',
           severity: 'error',
-          title: `🔴 HIGH RISK / VERY BROAD PERMIT (ACE #${prevRule.originalIndex})`,
-          message: `ACE #${prevRule.originalIndex} permits unrestricted IP traffic from ANY source to ANY destination. Review recommended.`
+          originalIndex: prevRule.originalIndex,
+          ruleId: prevRule.id,
+          title: t('riskAnyAnyTitle').replace('{index}', String(prevRule.originalIndex)),
+          message: t('riskAnyAnyMsg')
+            .replace('{index}', String(prevRule.originalIndex))
+            .replace('{scope}', scopeDesc)
         });
       }
 
-      // High Risk: Permit SSH/Telnet to Management Network (10.20.40.0/24) via TCP
-      const normDstPort = normalizePort(prevRule.dstPort);
-      const isMgmtPort = normDstPort === 22 || normDstPort === 23 || prevRule.dstPort === '22' || prevRule.dstPort === '23';
-      if (prevRule.protocol === PROTOCOLS.TCP && isMgmtPort && prevRule.dstIp && isIpInSubnet(prevRule.dstIp, '10.20.40.0', '255.255.255.0')) {
-        warnings.push({
-          id: `risk-mgmt-ssh-${prevRule.id}`,
-          type: 'danger',
-          severity: 'error',
-          title: `🔴 HIGH RISK / MANAGEMENT ACCESS PERMIT (ACE #${prevRule.originalIndex})`,
-          message: `ACE #${prevRule.originalIndex} permits direct administrative access (Port ${prevRule.dstPort}) to Management VLAN.`
-        });
-      }
+      if (!isStandard) {
+        // High Risk: Permit SSH (22) or Telnet (23) to Management Subnet (10.20.40.0/24)
+        // Uses exact IP overlap (catches host, /24, supernets like /16, and ANY) and port set overlap (catches eq, range, gt, lt, neq, any)
+        const reachesMgmt = checkIpOverlap(
+          prevRule.dstType, prevRule.dstIp, prevRule.dstMask, prevRule.dstWildcard,
+          ADDRESS_TYPES.SUBNET, '10.20.40.0', '255.255.255.0', '0.0.0.255'
+        );
+        const isEstablishedTcp = prevRule.protocol === PROTOCOLS.TCP && Boolean(prevRule.established);
+        const allowsTcp = prevRule.protocol === PROTOCOLS.TCP || prevRule.protocol === PROTOCOLS.IP;
+        const allowsSshOrTelnet = prevRule.protocol === PROTOCOLS.IP ||
+          checkPortOverlap(prevRule.dstPortOperator, prevRule.dstPort, prevRule.dstPortEnd, 'eq', '22', '') ||
+          checkPortOverlap(prevRule.dstPortOperator, prevRule.dstPort, prevRule.dstPortEnd, 'eq', '23', '');
 
-      // High Risk: Permit Sensitive Enterprise Ports (RDP, SMB, NetBIOS, Telnet, DB) from ANY
-      const DANGEROUS_PORTS = [23, 135, 137, 138, 139, 445, 1433, 3306, 3389, 5432];
-      if (prevRule.srcType === ADDRESS_TYPES.ANY && (prevRule.protocol === PROTOCOLS.TCP || prevRule.protocol === PROTOCOLS.UDP)) {
-        if (normDstPort !== null && DANGEROUS_PORTS.includes(normDstPort)) {
+        if (allowsTcp && !isEstablishedTcp && reachesMgmt && allowsSshOrTelnet) {
+          const safePortLabel = prevRule.protocol === PROTOCOLS.IP
+            ? 'ALL (IP)'
+            : `${prevRule.dstPortOperator || 'any'} ${prevRule.dstPort ?? ''}${prevRule.dstPortOperator === 'range' && prevRule.dstPortEnd ? '-' + prevRule.dstPortEnd : ''}`.trim();
           warnings.push({
-            id: `risk-exposed-service-${prevRule.id}`,
-            type: 'warning',
-            severity: 'important',
-            title: `⚠️ HIGH RISK SERVICE EXPOSURE (ACE #${prevRule.originalIndex})`,
-            message: `ACE #${prevRule.originalIndex} permits high-risk service port (${normDstPort}) from ANY source address.`
+            id: `risk-mgmt-ssh-${prevRule.id}`,
+            type: 'danger',
+            severity: 'error',
+            originalIndex: prevRule.originalIndex,
+            ruleId: prevRule.id,
+            title: t('riskMgmtTitle').replace('{index}', String(prevRule.originalIndex)),
+            message: t('riskMgmtMsg')
+              .replace('{index}', String(prevRule.originalIndex))
+              .replace('{port}', safePortLabel)
           });
+        }
+
+        // High Risk: Permit Sensitive Enterprise Ports from ANY (respects port operators: eq/range/gt/lt/neq/any)
+        const isUnrestrictedNonEstablished = !(prevRule.protocol === PROTOCOLS.TCP && prevRule.established);
+        if (normSrc.type === ADDRESS_TYPES.ANY && isUnrestrictedNonEstablished && (prevRule.protocol === PROTOCOLS.TCP || prevRule.protocol === PROTOCOLS.UDP)) {
+          const exposedPorts = DANGEROUS_PORTS.filter(dp =>
+            checkPortOverlap(prevRule.dstPortOperator, prevRule.dstPort, prevRule.dstPortEnd, 'eq', String(dp), '')
+          );
+          const isExplicitPortOrScopedDst = (prevRule.dstPortOperator && prevRule.dstPortOperator !== 'any') ||
+            (normDst.type !== ADDRESS_TYPES.ANY);
+          if (exposedPorts.length > 0 && isExplicitPortOrScopedDst && !isAnyAnyIp) {
+            const portSummary = (!prevRule.dstPortOperator || prevRule.dstPortOperator === 'any')
+              ? 'ALL (0-65535)'
+              : `${exposedPorts.slice(0, 5).join(', ')}${exposedPorts.length > 5 ? ', ...' : ''}`;
+            warnings.push({
+              id: `risk-exposed-service-${prevRule.id}`,
+              type: 'warning',
+              severity: 'important',
+              originalIndex: prevRule.originalIndex,
+              ruleId: prevRule.id,
+              title: t('riskExposedTitle').replace('{index}', String(prevRule.originalIndex)),
+              message: t('riskExposedMsg')
+                .replace('{index}', String(prevRule.originalIndex))
+                .replace('{ports}', portSummary)
+            });
+          }
         }
       }
     }
@@ -238,104 +424,70 @@ export function analyzeACL(aclConfig, rules) {
     for (let j = i + 1; j < activeRules.length; j++) {
       const nextRule = activeRules[j];
 
-      const protoSubsumed = isProtocolSubsumed(prevRule.protocol, nextRule.protocol);
-      const srcSubsumed = isIpSubsumed(
-        prevRule.srcType, prevRule.srcIp, prevRule.srcMask,
-        nextRule.srcType, nextRule.srcIp, nextRule.srcMask
-      );
-      const dstSubsumed = isIpSubsumed(
-        prevRule.dstType, prevRule.dstIp, prevRule.dstMask,
-        nextRule.dstType, nextRule.dstIp, nextRule.dstMask
-      );
-      const srcPortSubsumed = isPortSubsumed(
-        prevRule.srcPortOperator, prevRule.srcPort, prevRule.srcPortEnd,
-        nextRule.srcPortOperator, nextRule.srcPort, nextRule.srcPortEnd
-      );
-      const dstPortSubsumed = isPortSubsumed(
-        prevRule.dstPortOperator, prevRule.dstPort, prevRule.dstPortEnd,
-        nextRule.dstPortOperator, nextRule.dstPort, nextRule.dstPortEnd
-      );
-
-      const icmpSubsumed = (prevRule.protocol === PROTOCOLS.ICMP && nextRule.protocol === PROTOCOLS.ICMP)
-        ? isIcmpSubsumed(prevRule.icmpType, nextRule.icmpType)
-        : true;
-
-      const isFullShadow = protoSubsumed && srcSubsumed && dstSubsumed && srcPortSubsumed && dstPortSubsumed && icmpSubsumed;
+      const isFullShadow = ruleSubsumes(prevRule, nextRule, isStandard);
 
       if (isFullShadow) {
         if (prevRule.action === nextRule.action) {
-          // REDUNDANT or EXACT DUPLICATE
-          const normSrcA = normalizeAddress(prevRule.srcType, prevRule.srcIp, prevRule.srcMask);
-          const normSrcB = normalizeAddress(nextRule.srcType, nextRule.srcIp, nextRule.srcMask);
-          const normDstA = normalizeAddress(prevRule.dstType, prevRule.dstIp, prevRule.dstMask);
-          const normDstB = normalizeAddress(nextRule.dstType, nextRule.dstIp, nextRule.dstMask);
-
-          const isExactDuplicate = prevRule.protocol === nextRule.protocol &&
+          // Exact semantic equivalence (bidirectional subsumption) vs general redundancy
+          const isExactDuplicate = ruleSubsumes(nextRule, prevRule, isStandard) &&
+            prevRule.protocol === nextRule.protocol &&
             prevRule.srcType === nextRule.srcType &&
-            normSrcA.ip === normSrcB.ip &&
-            prevRule.dstType === nextRule.dstType &&
-            normDstA.ip === normDstB.ip &&
-            normalizePort(prevRule.dstPort) === normalizePort(nextRule.dstPort);
+            (isStandard || prevRule.dstType === nextRule.dstType);
 
           warnings.push({
             id: `shadowed-${nextRule.id}`,
             type: 'warning',
             severity: 'warning',
-            title: isExactDuplicate ? `DUPLICATE ACE (ACE #${nextRule.originalIndex})` : `REDUNDANT ACE (ACE #${nextRule.originalIndex})`,
-            message: `ACE #${nextRule.originalIndex} is redundant because ACE #${prevRule.originalIndex} (${prevRule.action.toUpperCase()} ${prevRule.protocol.toUpperCase()}) already covers this traffic.`
+            originalIndex: nextRule.originalIndex,
+            ruleId: nextRule.id,
+            shadowedByIndex: prevRule.originalIndex,
+            title: (isExactDuplicate ? t('dupAceTitle') : t('redundantAceTitle')).replace('{index}', String(nextRule.originalIndex)),
+            message: t('redundantAceMsg')
+              .replace('{index}', String(nextRule.originalIndex))
+              .replace('{prev}', String(prevRule.originalIndex))
+              .replace('{action}', prevRule.action.toUpperCase())
+              .replace('{proto}', isStandard ? 'STANDARD' : prevRule.protocol.toUpperCase())
           });
         } else {
-          // FULLY SHADOWED WITH ACTION CONFLICT
           const msg = t('shadowedMsg')
-            .replace('{next}', (nextRule.originalIndex).toString())
-            .replace('{nextProto}', `${nextRule.action.toUpperCase()} ${nextRule.protocol}`)
-            .replace('{prev}', (prevRule.originalIndex).toString())
-            .replace('{prevProto}', `${prevRule.action.toUpperCase()} ${prevRule.protocol}`);
+            .replace('{next}', String(nextRule.originalIndex))
+            .replace('{nextProto}', `${nextRule.action.toUpperCase()} ${isStandard ? 'STANDARD' : nextRule.protocol}`)
+            .replace('{prev}', String(prevRule.originalIndex))
+            .replace('{prevProto}', `${prevRule.action.toUpperCase()} ${isStandard ? 'STANDARD' : prevRule.protocol}`);
 
           warnings.push({
             id: `shadowed-${nextRule.id}`,
             type: 'danger',
             severity: 'error',
-            title: `FULLY SHADOWED (ACE #${nextRule.originalIndex})`,
-            message: `${msg} [Action Conflict: ${prevRule.action.toUpperCase()} overrides ${nextRule.action.toUpperCase()}]`
+            originalIndex: nextRule.originalIndex,
+            ruleId: nextRule.id,
+            shadowedByIndex: prevRule.originalIndex,
+            title: t('fullShadowTitle').replace('{index}', String(nextRule.originalIndex)),
+            message: `${msg} [${prevRule.action.toUpperCase()} -> ${nextRule.action.toUpperCase()}]`
           });
         }
-      } else {
-        // Generic Multi-Dimensional Packet-Space Overlap Analysis
-        const protoOverlap = checkProtocolOverlap(prevRule.protocol, nextRule.protocol);
-        const srcOverlap = checkIpOverlap(
-          prevRule.srcType, prevRule.srcIp, prevRule.srcMask,
-          nextRule.srcType, nextRule.srcIp, nextRule.srcMask
-        );
-        const dstOverlap = checkIpOverlap(
-          prevRule.dstType, prevRule.dstIp, prevRule.dstMask,
-          nextRule.dstType, nextRule.dstIp, nextRule.dstMask
-        );
-        const srcPortOverlap = (prevRule.protocol === PROTOCOLS.TCP || prevRule.protocol === PROTOCOLS.UDP) && (nextRule.protocol === PROTOCOLS.TCP || nextRule.protocol === PROTOCOLS.UDP)
-          ? checkPortOverlap(
-              prevRule.srcPortOperator, prevRule.srcPort, prevRule.srcPortEnd,
-              nextRule.srcPortOperator, nextRule.srcPort, nextRule.srcPortEnd
-            )
-          : true;
-        const dstPortOverlap = (prevRule.protocol === PROTOCOLS.TCP || prevRule.protocol === PROTOCOLS.UDP) && (nextRule.protocol === PROTOCOLS.TCP || nextRule.protocol === PROTOCOLS.UDP)
-          ? checkPortOverlap(
-              prevRule.dstPortOperator, prevRule.dstPort, prevRule.dstPortEnd,
-              nextRule.dstPortOperator, nextRule.dstPort, nextRule.dstPortEnd
-            )
-          : true;
-        const icmpOverlap = (prevRule.protocol === PROTOCOLS.ICMP && nextRule.protocol === PROTOCOLS.ICMP)
-          ? checkIcmpOverlap(prevRule.icmpType, nextRule.icmpType)
-          : true;
+      } else if (prevRule.action !== nextRule.action) {
+        const hasOverlap = rulesOverlap(prevRule, nextRule, isStandard);
+        // Al-Shaer & Hamed anomaly separation:
+        // If nextRule strictly subsumes prevRule (Generalization / Specific-Before-General Exception, e.g. specific permit above catch-all deny),
+        // it is intentional whitelist ordering, NOT a partial shadowing correlation conflict!
+        const isGeneralization = ruleSubsumes(nextRule, prevRule, isStandard);
 
-        const hasOverlap = protoOverlap && srcOverlap && dstOverlap && srcPortOverlap && dstPortOverlap && icmpOverlap;
-
-        if (hasOverlap && prevRule.action !== nextRule.action) {
+        if (hasOverlap && !isGeneralization) {
           warnings.push({
             id: `partial-${nextRule.id}`,
             type: 'warning',
             severity: 'important',
-            title: `PARTIALLY SHADOWED POLICY (ACE #${nextRule.originalIndex})`,
-            message: `ACE #${nextRule.originalIndex} (${nextRule.action.toUpperCase()} ${nextRule.protocol.toUpperCase()}) is partially shadowed by ACE #${prevRule.originalIndex} (${prevRule.action.toUpperCase()}). Overlapping traffic will be ${prevRule.action.toUpperCase()}TED before reaching ACE #${nextRule.originalIndex}.`
+            originalIndex: nextRule.originalIndex,
+            ruleId: nextRule.id,
+            shadowedByIndex: prevRule.originalIndex,
+            title: t('partialShadowTitle').replace('{index}', String(nextRule.originalIndex)),
+            message: t('partialShadowMsg')
+              .replace(/\{index\}/g, String(nextRule.originalIndex))
+              .replace('{nextAction}', nextRule.action.toUpperCase())
+              .replace('{nextProto}', isStandard ? 'STANDARD' : nextRule.protocol.toUpperCase())
+              .replace('{prev}', String(prevRule.originalIndex))
+              .replace(/\{prevAction\}/g, prevRule.action.toUpperCase())
           });
         }
       }
@@ -344,3 +496,5 @@ export function analyzeACL(aclConfig, rules) {
 
   return warnings;
 }
+
+export { isIpInSubnet };

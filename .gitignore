@@ -6,6 +6,10 @@ __pycache__/
 # C extensions
 *.so
 
+# Node & Coverage
+node_modules/
+coverage/
+
 # Distribution / packaging
 .Python
 build/
@@ -25,6 +29,7 @@ wheels/
 *.egg
 
 # Virtual environments
+.venv/
 venv/
 env/
 ENV/
@@ -43,10 +48,10 @@ desktop.ini
 
 # Environment variables & secrets
 .env
-.env.local
-.env.*.local
+.env.*
 *.pem
 *.key
 
-# Logs
+# Logs & temporary files
 *.log
+*.bak

@@ -1,97 +1,303 @@
 /**
  * Juniper JunOS Firewall Filter Generator
+ * (Strict Hierarchical JunOS Syntax, Injection-Hardened, Fail-Closed, ICMP & Standard-ACL Aware)
  */
 
-import { ADDRESS_TYPES, PROTOCOLS } from '../types.js';
-import { wildcardToCidr } from '../wildcard.js';
+import {
+  ACL_TYPES,
+  ACTIONS,
+  ADDRESS_TYPES,
+  PROTOCOLS,
+  normalizePort,
+  sanitizeCliIdentifier,
+  isValidSafeIdentifier,
+  isValidInterfaceName
+} from '../types.js';
+import {
+  isValidIp,
+  subnetMaskToCidr,
+  wildcardMaskToCidr,
+  calculateNetworkAddress
+} from '../wildcard.js';
 
-function formatJunOSAddress(type, ip, mask) {
-  if (type === ADDRESS_TYPES.ANY) return null;
-  if (type === ADDRESS_TYPES.HOST) return `${ip.trim()}/32`;
+// Null-prototype frozen map prevents Object.prototype leaks ('constructor', '__proto__', etc.)
+const JUNOS_ICMP_MAP = Object.freeze(Object.assign(Object.create(null), {
+  'echo': 'echo-request',
+  'echo-reply': 'echo-reply',
+  'unreachable': 'unreachable',
+  'time-exceeded': 'time-exceeded',
+  'parameter-problem': 'parameter-problem',
+  'redirect': 'redirect'
+}));
+
+const VALID_PORT_OPS = new Set(['any', 'eq', 'neq', 'gt', 'lt', 'range']);
+const VALID_ACL_TYPES = new Set(Object.values(ACL_TYPES));
+
+function resolveJunOSAddress(type, ip, mask, rawWildcard) {
+  if (!type || type === ADDRESS_TYPES.ANY) {
+    return { ok: true, cidrAddr: null };
+  }
+  if (type === ADDRESS_TYPES.HOST) {
+    if (!isValidIp(ip)) {
+      return { ok: false, error: 'Invalid host IP address' };
+    }
+    return { ok: true, cidrAddr: `${ip.trim()}/32` };
+  }
   if (type === ADDRESS_TYPES.SUBNET) {
-    let maskStr = (mask || '24').toString().replace(/^\//, '');
-    if (maskStr.includes('.')) {
-      const cidr = wildcardToCidr(maskStr);
-      if (cidr !== null) maskStr = cidr.toString();
+    if (!isValidIp(ip)) {
+      return { ok: false, error: 'Invalid subnet IP address' };
     }
-    return `${ip.trim()}/${maskStr}`;
+    let cidr = null;
+    const maskStr = mask !== null && mask !== undefined ? String(mask).trim().replace(/^\//, '') : '';
+    if (maskStr) {
+      if (/^\d+$/.test(maskStr)) {
+        const prefix = Number(maskStr);
+        if (Number.isInteger(prefix) && prefix >= 0 && prefix <= 32) {
+          cidr = prefix;
+        }
+      } else if (isValidIp(maskStr)) {
+        cidr = subnetMaskToCidr(maskStr);
+      }
+    } else if (rawWildcard && isValidIp(rawWildcard)) {
+      cidr = wildcardMaskToCidr(rawWildcard);
+    }
+
+    if (cidr === null) {
+      return {
+        ok: false,
+        error: 'Invalid or non-contiguous mask/wildcard (unsupported in JunOS prefix syntax)'
+      };
+    }
+
+    // 0.0.0.0/0 matches all IPv4 addresses -> omit from filter match
+    if (cidr === 0) {
+      return { ok: true, cidrAddr: null };
+    }
+
+    const netIp = calculateNetworkAddress(ip, cidr);
+    if (!netIp) {
+      return { ok: false, error: 'Failed to normalize subnet prefix' };
+    }
+    return { ok: true, cidrAddr: `${netIp}/${cidr}` };
   }
-  return null;
+  return { ok: false, error: 'Unsupported address type' };
 }
 
-function formatJunOSPort(operator, port, portEnd, portType = 'destination-port') {
-  if (!operator || operator === 'any' || !port) return null;
-  const p1 = parseInt(port, 10);
-  if (isNaN(p1)) return null;
+function resolveJunOSPort(operator, port, portEnd, portType = 'destination-port') {
+  const op = (operator || 'any').toString().trim().toLowerCase();
+  if (op === 'any') return { ok: true, line: null };
+  if (!VALID_PORT_OPS.has(op)) {
+    return { ok: false, error: 'Unsupported port operator' };
+  }
 
-  if (operator === 'eq') {
-    return `${portType} ${p1};`;
+  const p1 = normalizePort(port);
+  if (p1 === null) {
+    return { ok: false, error: `Unresolvable port for operator "${op}"` };
   }
-  if (operator === 'gt') {
-    return `${portType} [ ${Math.min(65535, p1 + 1)}-65535 ];`;
+
+  if (op === 'eq') {
+    return { ok: true, line: `${portType} ${p1};` };
   }
-  if (operator === 'lt') {
-    return `${portType} [ 1-${Math.max(1, p1 - 1)} ];`;
+  if (op === 'gt') {
+    if (p1 >= 65535) return { ok: false, error: `Invalid JunOS port condition "gt ${p1}" (empty range)` };
+    return { ok: true, line: `${portType} [ ${p1 + 1}-65535 ];` };
   }
-  if (operator === 'range' && portEnd) {
-    const p2 = parseInt(portEnd, 10);
-    if (!isNaN(p2)) {
-      return `${portType} [ ${Math.min(p1, p2)}-${Math.max(p1, p2)} ];`;
+  if (op === 'lt') {
+    if (p1 <= 0) return { ok: false, error: `Invalid JunOS port condition "lt ${p1}" (empty range)` };
+    return { ok: true, line: `${portType} [ 0-${p1 - 1} ];` };
+  }
+  if (op === 'range') {
+    const p2 = normalizePort(portEnd);
+    if (p2 === null) {
+      return { ok: false, error: 'Missing or invalid range end port' };
     }
+    return { ok: true, line: `${portType} [ ${Math.min(p1, p2)}-${Math.max(p1, p2)} ];` };
   }
-  if (operator === 'neq') {
-    return `${portType}-except ${p1};`;
+  if (op === 'neq') {
+    return { ok: true, line: `${portType}-except ${p1};` };
   }
-  return null;
+  return { ok: false, error: 'Unsupported port operator' };
 }
 
-export function generateJuniperACL(config, rules) {
+function parseJunOSInterface(rawIface) {
+  const dotIdx = rawIface.lastIndexOf('.');
+  if (dotIdx > 0 && /^\d+$/.test(rawIface.slice(dotIdx + 1))) {
+    return {
+      ifaceName: rawIface.slice(0, dotIdx),
+      unitNum: rawIface.slice(dotIdx + 1)
+    };
+  }
+  return { ifaceName: rawIface, unitNum: '0' };
+}
+
+export function generateJuniperACL(config = {}, rules = []) {
+  const safeConfig = config || {};
+  const safeRules = Array.isArray(rules) ? rules : [];
   const lines = [];
-  const activeRules = rules.filter(r => r.enabled);
-  const filterName = (config.identifier || 'MY_FILTER').trim();
-
+  const activeRules = safeRules.filter(r => r && r.enabled);
+  const aclType = safeConfig.type || ACL_TYPES.EXTENDED_NAMED;
   lines.push(`# --- Generated by ACL Generator for Juniper JunOS ---`);
+
+  if (!VALID_ACL_TYPES.has(aclType)) {
+    lines.push(`# [ERROR] Unsupported ACL type (fail-closed; generation halted).`);
+    return lines.join('\n');
+  }
+
+  const isExtended = aclType !== ACL_TYPES.STANDARD_NAMED && aclType !== ACL_TYPES.STANDARD_NUMBERED;
+
+  const rawFilterName = safeConfig.identifier !== undefined && safeConfig.identifier !== null
+    ? String(safeConfig.identifier).trim()
+    : '';
+  const filterName = rawFilterName || 'MY_FILTER';
+
+  // Fail-closed: block hierarchical brace/semicolon/hash/CRLF injection
+  if (!isValidSafeIdentifier(filterName)) {
+    lines.push(`# [ERROR] Invalid Juniper filter name (contains disallowed characters; allowed: [A-Za-z0-9_-], max 63 chars).`);
+    lines.push(`# [ERROR] Generation halted (fail-closed) to prevent JunOS configuration block injection.`);
+    return lines.join('\n');
+  }
+
   lines.push(`firewall {`);
   lines.push(`    family inet {`);
   lines.push(`        filter ${filterName} {`);
 
+  const usedTerms = new Set();
+  let emittedCount = 0;
+
   activeRules.forEach((rule, idx) => {
-    const termName = rule.remark ? rule.remark.replace(/[^a-zA-Z0-9_-]/g, '_') : `term_${idx + 1}`;
-    lines.push(`            term ${termName} {`);
-    lines.push(`                from {`);
-
-    const srcAddr = formatJunOSAddress(rule.srcType, rule.srcIp, rule.srcMask);
-    if (srcAddr) lines.push(`                    source-address ${srcAddr};`);
-
-    const dstAddr = formatJunOSAddress(rule.dstType, rule.dstIp, rule.dstMask);
-    if (dstAddr) lines.push(`                    destination-address ${dstAddr};`);
-
-    if (rule.protocol && rule.protocol !== PROTOCOLS.IP) {
-      lines.push(`                    protocol ${rule.protocol};`);
+    const aceNum = idx + 1;
+    const action = String(rule.action || '').trim().toLowerCase();
+    if (action !== ACTIONS.PERMIT && action !== ACTIONS.DENY) {
+      lines.push(`            # [ERROR] ACE #${aceNum}: Invalid action (term omitted).`);
+      return;
     }
 
-    const srcPortStr = formatJunOSPort(rule.srcPortOperator, rule.srcPort, rule.srcPortEnd, 'source-port');
-    if (srcPortStr) lines.push(`                    ${srcPortStr}`);
+    const protocol = isExtended ? String(rule.protocol || PROTOCOLS.IP).trim().toLowerCase() : PROTOCOLS.IP;
+    if (isExtended && ![PROTOCOLS.IP, PROTOCOLS.TCP, PROTOCOLS.UDP, PROTOCOLS.ICMP].includes(protocol)) {
+      lines.push(`            # [ERROR] ACE #${aceNum}: Unsupported protocol (term omitted).`);
+      return;
+    }
 
-    const dstPortStr = formatJunOSPort(rule.dstPortOperator, rule.dstPort, rule.dstPortEnd, 'destination-port');
-    if (dstPortStr) lines.push(`                    ${dstPortStr}`);
+    const srcRes = resolveJunOSAddress(rule.srcType, rule.srcIp, rule.srcMask, rule.srcWildcard);
+    if (!srcRes.ok) {
+      lines.push(`            # [ERROR] ACE #${aceNum}: ${srcRes.error} (term omitted).`);
+      return;
+    }
 
-    lines.push(`                }`);
+    let dstRes = { ok: true, cidrAddr: null };
+    if (isExtended) {
+      dstRes = resolveJunOSAddress(rule.dstType, rule.dstIp, rule.dstMask, rule.dstWildcard);
+      if (!dstRes.ok) {
+        lines.push(`            # [ERROR] ACE #${aceNum}: ${dstRes.error} (term omitted).`);
+        return;
+      }
+    }
+
+    const fromLines = [];
+    if (srcRes.cidrAddr) {
+      fromLines.push(`                    source-address {`);
+      fromLines.push(`                        ${srcRes.cidrAddr};`);
+      fromLines.push(`                    }`);
+    }
+    if (isExtended && dstRes.cidrAddr) {
+      fromLines.push(`                    destination-address {`);
+      fromLines.push(`                        ${dstRes.cidrAddr};`);
+      fromLines.push(`                    }`);
+    }
+
+    if (isExtended && protocol !== PROTOCOLS.IP) {
+      fromLines.push(`                    protocol ${protocol};`);
+    }
+
+    const isTcpUdp = isExtended && (protocol === PROTOCOLS.TCP || protocol === PROTOCOLS.UDP);
+    if (isTcpUdp) {
+      const srcPortRes = resolveJunOSPort(rule.srcPortOperator, rule.srcPort, rule.srcPortEnd, 'source-port');
+      if (!srcPortRes.ok) {
+        lines.push(`            # [ERROR] ACE #${aceNum} src-port: ${srcPortRes.error} (term omitted).`);
+        return;
+      }
+      if (srcPortRes.line) fromLines.push(`                    ${srcPortRes.line}`);
+
+      const dstPortRes = resolveJunOSPort(rule.dstPortOperator, rule.dstPort, rule.dstPortEnd, 'destination-port');
+      if (!dstPortRes.ok) {
+        lines.push(`            # [ERROR] ACE #${aceNum} dst-port: ${dstPortRes.error} (term omitted).`);
+        return;
+      }
+      if (dstPortRes.line) fromLines.push(`                    ${dstPortRes.line}`);
+
+      if (protocol === PROTOCOLS.TCP && rule.established) {
+        fromLines.push(`                    tcp-established;`);
+      }
+    }
+
+    if (isExtended && protocol === PROTOCOLS.ICMP && rule.icmpType && rule.icmpType !== 'any') {
+      const icmpKey = String(rule.icmpType).trim().toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(JUNOS_ICMP_MAP, icmpKey)) {
+        lines.push(`            # [ERROR] ACE #${aceNum}: Unsupported ICMP type (term omitted).`);
+        return;
+      }
+      fromLines.push(`                    icmp-type ${JUNOS_ICMP_MAP[icmpKey]};`);
+    }
+
+    // Unique, <= 63-char JunOS term identifier
+    const slug = rule.remark ? sanitizeCliIdentifier(rule.remark, '', 48) : '';
+    let baseTerm = slug ? `t${aceNum}_${slug}` : `term_${aceNum}`;
+    baseTerm = baseTerm.slice(0, 63);
+    let termName = baseTerm;
+    let suffix = 2;
+    while (usedTerms.has(termName)) {
+      const tag = `_${suffix++}`;
+      termName = `${baseTerm.slice(0, 63 - tag.length)}${tag}`;
+    }
+    usedTerms.add(termName);
+
+    lines.push(`            term ${termName} {`);
+    // Omit empty 'from { }' container for catch-all IP rules
+    if (fromLines.length > 0) {
+      lines.push(`                from {`);
+      fromLines.forEach(fl => lines.push(fl));
+      lines.push(`                }`);
+    }
     lines.push(`                then {`);
-    lines.push(`                    ${rule.action === 'permit' ? 'accept' : 'discard'};`);
     if (rule.log) lines.push(`                    log;`);
+    lines.push(`                    ${action === ACTIONS.PERMIT ? 'accept' : 'discard'};`);
     lines.push(`                }`);
     lines.push(`            }`);
+    emittedCount++;
   });
 
   lines.push(`        }`);
   lines.push(`    }`);
   lines.push(`}`);
 
-  if (config.interfaceName) {
-    lines.push(``);
-    lines.push(`# --- Interface Application ---`);
-    lines.push(`set interfaces ${config.interfaceName} unit 0 family inet filter ${config.interfaceDirection || 'input'} ${filterName}`);
+  // Consistent hierarchical JunOS interface application (never mixed with flat 'set' or invalid 'filter in')
+  if (safeConfig.interfaceName && String(safeConfig.interfaceName).trim()) {
+    const rawIface = String(safeConfig.interfaceName).trim();
+    if (emittedCount === 0) {
+      lines.push(``);
+      lines.push(`# [WARN] No valid active terms; interface filter application omitted.`);
+    } else if (!isValidInterfaceName(rawIface)) {
+      lines.push(``);
+      lines.push(`# [ERROR] Invalid interface name; interface application omitted.`);
+    } else {
+      const rawDir = String(safeConfig.interfaceDirection || 'in').trim().toLowerCase();
+      const junosDir = (rawDir === 'out' || rawDir === 'outbound' || rawDir === 'output') ? 'output' : 'input';
+      const { ifaceName, unitNum } = parseJunOSInterface(rawIface);
+
+      lines.push(``);
+      lines.push(`# --- Interface Application ---`);
+      lines.push(`interfaces {`);
+      lines.push(`    ${ifaceName} {`);
+      lines.push(`        unit ${unitNum} {`);
+      lines.push(`            family inet {`);
+      lines.push(`                filter {`);
+      lines.push(`                    ${junosDir} ${filterName};`);
+      lines.push(`                }`);
+      lines.push(`            }`);
+      lines.push(`        }`);
+      lines.push(`    }`);
+      lines.push(`}`);
+    }
   }
 
   return lines.join('\n');

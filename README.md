@@ -1,6 +1,6 @@
 # ACL Generator - Kurumsal Ağ ACL Yapılandırma, Güvenlik Analiz ve Simülasyon Konsolu
 
-> **Ağ Mühendisleri, Siber Güvenlik Uzmanları ve Ağ Öğrencileri İçin Gelişmiş ACL Oluşturma, Analiz ve Paket Simülasyon Konsolu**
+> **Ağ Mühendisleri, Siber Güvenlik Uzmanları ve Ağ Öğrencileri İçin Yerel, Çevrimdışı (Air-Gapped) Çalışabilen Çok-Üreticili ACL Oluşturma, Statik Analiz ve Paket Simülasyon Konsolu**
 
 <img width="1916" height="927" alt="image" src="https://github.com/user-attachments/assets/d845ec33-db54-4b75-98d0-3e099f469b14" />
 
@@ -8,73 +8,53 @@
 
 ## Ne İşe Yarar ve Hangi Sorunları Çözer?
 
-Cisco, Juniper veya Huawei ağ cihazlarında Erişim Kontrol Listeleri (ACL) oluşturmak manuel yapıldığında zaman alıcı, karmaşık ve hataya açıktır. 
+Cisco IOS, Juniper JunOS ve Huawei VRP cihazlarında Erişim Kontrol Listeleri (ACL) oluşturmak manuel yapıldığında zaman alıcı ve hataya açıktır. `ACL Generator` şu temel ihtiyaçları karşılar:
 
-`ACL Generator`, ağ mühendislerinin, güvenlik uzmanlarının ve öğrencilerin günlük işlerinde karşılaştığı şu temel sorunları çözer:
-
-1. **Karmaşık Wildcard Maske Hesaplamalarından Kurtarır:**  
-   Alt ağ maskelerinden (`255.255.240.0`) Wildcard maskelere (`0.0.15.255`) veya CIDR notasyonuna (`/24`) dönüşümleri anında bit düzeyinde doğru hesaplar.
-2. **Gölgede Kalan (Shadowed) Hatalı Kuralları Engeller:**  
-   Üst sırada yazılan geniş bir kuralın (`permit ip any any`), alttaki kuralları etkisiz kılmasını otomatik analiz eder ve güvenlik zafiyeti oluşmasını engeller.
-3. **Canlı Trafik Paket Simülasyonu Sağlar:**  
-   Yazdığınız kuralları router veya firewall cihazına yüklemeden önce, test paketleri (`Kaynak IP`, `Hedef IP`, `Port`) göndererek trafiğin geçeceğini mi (`PERMIT`) yoksa engelleneceğini mi (`DENY`) canlı simüle eder.
-4. **Açıklanabilir Politika Teşhisi (Explainable Policy Diagnostics):**  
-   Paket simülasyonunda alt sıradaki çatışan kuralların neden çalışmadığını ve hangi kural tarafından engellendiğini adım adım teşhis eder.
-5. **Tersine CLI Ayrıştırma (Reverse ACL Parser):**  
-   Var olan ham Cisco CLI komut çıktılarınızı yapıştırarak tek tıkla görsel kural tablosuna dönüştürür ve düzenlemenizi sağlar.
-6. **Çoklu Cihaz Desteği (Multi-Vendor):**  
-   Tek tıkla **Cisco IOS**, **Juniper JunOS** ve **Huawei VRP** donanımları için kopyalamaya hazır CLI yapılandırma kodları üretir.
-7. **Eğitici ve Doğru Yerleşim Rehberi:**  
-   Standard ve Extended ACL kurallarının kaynağa mı (Source) yoksa hedefe mi (Destination) uygulanması gerektiğini ve `Implicit Deny` mantığını görsel Syslog uyarılarıyla öğretir.
+1. **Bit Düzeyinde Doğru Wildcard & CIDR Hesaplama:**  
+   Bitişik alt ağ maskelerinden (`255.255.240.0`, `/24`, `/0`) Wildcard maskelere (`0.0.15.255`, `255.255.255.255`) dönüşümleri bit düzeyinde hesaplar; bitişik olmayan (non-contiguous) wildcard maskelerini sessizce bozmadan korur.
+2. **Politika Gölgeleme (Shadowing) & Güvenlik Risk Analizi:**  
+   İlk-eşleşme değerlendirmesi altında üst kurallar tarafından tam/kısmi gölgelenen veya yinelenen kuralları tespit eder; standart whitelist (Generalization) kurallarını gerçek kısmi çakışmalardan (Correlation) ayırır, TCP `established` farkındalığını korur ve yüksek riskli yönetim/geniş erişimleri uyarır.
+3. **Canlı Tek-Paket İlk-Eşleşme Simülasyonu:**  
+   Kuralları canlı cihaza yüklemeden önce IPv4, protokol, port, ICMP ve TCP `established` parametreleriyle tek-paket ilk-eşleşme (first-match) değerlendirmesini ve alt sıradaki çatışan ACE teşhisini simüle eder (Huawei VRP default-permit farkındalığı dâhil).
+4. **Tersine Cisco CLI Ayrıştırıcı (Reverse ACL Parser):**  
+   Hem `show running-config` hem `show access-lists` (sequence numaraları, `(N matches)` sayaçları, `, wildcard bits` söz dizimi, kanonik Standard ACL tek-host kuralları) çıktılarını ayrıştırır; desteklenmeyen kısıtları sessizce genişletmek yerine fail-closed uyarı/hata olarak bildirir.
+5. **Çoklu Üretici (Multi-Vendor) CLI Üretimi:**  
+   **Cisco IOS / IOS-XE**, **Juniper JunOS** (hiyerarşik `firewall` + `interfaces` bloğu) ve **Huawei VRP** (`system-view`, Basic/Advanced, explicit final `deny ip`, `neq` → `lt`+`gt` dönüşümü, çok-kodlu ICMP eşleme notları) yapılandırmaları üretir.
+6. **Sıfır Telemetri & Air-Gapped NOC Hazırlığı:**  
+   Hiçbir üçüncü parti analitik (Google Analytics) veya dış font isteği içermez; yerel izole ağlarda harici internet erişimi olmadan çalışır.
 
 ---
 
-## Öne Çıkan Özellikler
-
-- **100vh Tam Ekran NOC Konsolu:** Sayfa kaydırma çubuğu olmadan, %100 ekrana oturan koyu tema (`#0b0f19`) kurumsal mühendislik arayüzü.
-- **Canlı Paket Simülatörü:** Kaynak/Hedef IP ve port bilgilerini girerek TCAM donanım eşleşmesini anında test etme.
-- **💡 Açıklanabilir Teşhisi (Explainable Diagnostics):** Paket engellendiğinde veya izin verildiğinde, kararın hangi kural nedeniyle alındığını ve alt sıradaki kuralların neden elendiğini açıklar.
-- **🛡️ Statik Güvenlik Risk Analizörü:** SSH/Telnet (`TCP/22`, `TCP/23`) üzerinden Yönetim Ağına (`10.20.40.0/24`) doğrudan erişim veren riskli kuralları otomatik tespit eder.
-- **Tersine Komut Ayrıştırıcı:** Ham Cisco CLI çıktılarını yapıştırıp kural tablosuna aktarma.
-- **Çoklu Dil Desteği:** Tek tıkla Türkçe (`TR`) ve İngilizce (`EN`) arasında kesintisiz geçiş.
-
----
-
-## İnternet Üzerinden Doğrudan Kullanım (GitHub Pages)
-
-Uygulamayı bilgisayarınıza indirmeden, doğrudan internet tarayıcınızda kullanmak için canlı adrese tıklayabilirsiniz:
+## İnternet Üzerinden Kullanım (GitHub Pages)
 
 👉 **[https://furrkanyasar.github.io/acl-generator/](https://furrkanyasar.github.io/acl-generator/)**
 
 ---
 
-## Bilgisayarınızda Nasıl Çalıştırırsınız?
+## Yerel Kurulum ve Çalıştırma
 
-Uygulamayı kendi bilgisayarınızda yerel olarak çalıştırmak isterseniz:
+### Gereksinimler
+- Modern bir web tarayıcısı (Chrome, Edge, Firefox, Safari).
+- Python 3.8+ (yalnızca yerel geliştirme sunucusu ve sunucu güvenlik testleri için).
+- Node.js >= 20.19 (otomatik JavaScript test, V8 kapsama ve E2E paketleri için).
 
-### Gerekli Gereksinimler
-- Herhangi bir modern internet tarayıcısı (Google Chrome, Microsoft Edge, Mozilla Firefox vb.).
-- Python 3.x (Yerel sunucu çalıştırmak için).
-- Node.js (Otomatik test yürütücüsünü çalıştırmak için).
+### Adımlar
 
-### Adım Adım Kurulum ve Çalıştırma
-
-1. **Projeyi İndirin veya Klonlayın:**
+1. **Projeyi Klonlayın:**
    ```bash
    git clone https://github.com/furrkanyasar/acl-generator.git
    cd acl-generator
    ```
 
-2. **Yerel Sunucuyu Başlatın:**
-   Klasör içindeki yerel Python sunucusunu çalıştırın:
+2. **Sertleştirilmiş Yerel Geliştirme Sunucusunu Başlatın:**
    ```bash
    python server.py
    ```
+   > **Güvenlik Notu:** `server.py` yalnızca yerel loopback (`127.0.0.1:8000`) kullanımına yöneliktir; strict origin-form URL ve `Host` başlığını doğrular, yalnızca `/` (`/index.html`) ve `/src/` altındaki allowlist uzantılı ön yüz dosyalarını doğrudan akıtır (`.git/`, `server.py`, symlink kaçışları, URI şema bypass'ları ve `GET`/`HEAD` dışı metotlar HTTP `403`/`405` ile engellenir) ve CSP / `nosniff` / `X-Frame-Options: DENY` başlıklarını ekler. Doğrudan `file://` açılışı tarayıcı ES Module CORS kısıtı nedeniyle desteklenmez.
 
 3. **Tarayıcıda Açın:**
-   İnternet tarayıcınızda şu adrese gidin:
    ```text
-   http://localhost:8000
+   http://127.0.0.1:8000
    ```
 
 ---
@@ -83,84 +63,82 @@ Uygulamayı kendi bilgisayarınızda yerel olarak çalıştırmak isterseniz:
 
 ```text
 acl-generator/
-├── index.html                  # Ana HTML giriş dosyası
-├── server.py                    # Yerel Python HTTP sunucusu
-├── run_all_release_tests.js     # Master entegrasyon ve doğrulama test suite
-├── test_runner_node.js         # Node.js uçtan uca test yürütücüsü
-├── README.md                   # Proje dokümantasyonu
+├── .gitattributes               # Tutarlı LF satır sonu politikası
+├── .github/workflows/ci.yml     # SHA-pinlenmiş CI (Node 20/22 + V8 Coverage + Python + Playwright E2E)
+├── .gitignore                   # Git yoksayma kuralları
+├── .nojekyll                    # GitHub Pages statik servis kilidi
+├── index.html                   # Sıkı CSP'li, sıfır dış bağımlılıklı ana HTML girişi
+├── LICENSE                      # GNU GPL-3.0 lisansı
+├── package.json                 # ES Module paketi ve test/coverage/E2E komutları
+├── README.md                    # Proje dokümantasyonu (TR / EN)
+├── run_all_release_tests.js     # Gerçek sürüm kapısı (1000 Property, 100 Differential, 50 Fuzz & 15 Mutasyon)
+├── server.py                    # Sertleştirilmiş yerel loopback HTTP sunucusu
+├── test_runner_node.js          # Birim & entegrasyon test paketi (63 test)
+├── test/
+│   └── setup_env.js             # Node.js ESM preload localStorage shim'i
+├── tests/
+│   ├── check_coverage.mjs       # Sıfır bağımlılıklı yerleşik V8 Inspector kapsam kapısı
+│   ├── e2e_playwright.mjs       # Canlı Chromium E2E, klavye A11y ve responsive regresyon testi
+│   └── test_server.py           # Python unittest sunucu güvenlik/symlink/başlık/MIME testleri
 └── src/
-    ├── app.js                  # Uygulama durum yöneticisi ve arayüz oluşturucu
-    ├── styles.css              # NOC koyu tema CSS ve 100vh ızgara düzeni
+    ├── app.js                   # Uygulama durum yöneticisi ve arayüz kontrolcüsü
+    ├── styles.css               # Koyu NOC tema CSS ve WCAG AA/AAA düzen kuralları
     ├── components/
-    │   ├── Header.js               # 46px navigasyon çubuğu ve kontrol butonları
-    │   ├── ACLSettings.js          # ACL tipi, adı ve arabirim ayarları
-    │   ├── RuleForm.js             # ACE kural oluşturma formu
-    │   ├── RuleTable.js            # Monospaced kural tampon tablosu ve aksiyonlar
-    │   ├── PreviewPanel.js         # Terminal CLI kod önizleme penceresi
-    │   ├── TrafficSimulator.js     # Canlı paket eşleşme ve simülasyon paneli
-    │   ├── EducationalPanel.js     # Syslog ve tanı konsolu
-    │   ├── ImportModal.js          # Ham Cisco CLI içe aktarma penceresi
-    │   └── TemplatesModal.js       # Şablon seçim penceresi
+    │   ├── ACLSettings.js       # ACL tipi, kimliği ve arabirim ayarları
+    │   ├── EducationalPanel.js  # XSS-korumalı Syslog & tanı konsolu
+    │   ├── Header.js            # Üst navigasyon çubuğu ve dil/vendor seçiciler
+    │   ├── ImportModal.js       # Tersine Cisco CLI içe aktarma penceresi
+    │   ├── PreviewPanel.js      # CLI yapılandırma önizleme, kopyalama ve dışa aktarım
+    │   ├── RuleForm.js          # Doğrulamalı ACE kural oluşturma/düzenleme formu (TCP established dâhil)
+    │   ├── RuleTable.js         # Monospaced ACE kural tablosu
+    │   ├── TemplatesModal.js    # Zero-Trust hazır kurumsal ACL şablonları
+    │   └── TrafficSimulator.js  # Doğrulamalı canlı paket eşleşme simülatörü
     └── core/
-        ├── types.js                # Temel veri yapıları ve sabitler
-        ├── wildcard.js             # Bit bazlı maske ve CIDR hesaplayıcı
-        ├── analyzer.js             # Shadowed kural ve güvenlik analizörü
-        ├── exporter.js             # Çoklu cihaz CLI script üreticisi
-        ├── parser.js               # Tersine Cisco CLI ayrıştırıcı motoru
-        ├── simulator.js            # Paket eşleşme simülasyon motoru
-        ├── i18n.js                 # Çoklu dil (TR/EN) sözlüğü
+        ├── analyzer.js          # Shadowing, Generalization/Correlation & güvenlik risk motoru
+        ├── exporter.js          # Çoklu üretici CLI yönlendiricisi
+        ├── i18n.js              # Çoklu dil (TR/EN) sözlüğü
+        ├── parser.js            # Sertleştirilmiş tersine Cisco IOS/IOS-XE CLI ayrıştırıcısı
+        ├── simulator.js         # Vendor & Standard-ACL farkındalıklı paket simülatörü
+        ├── types.js             # Sabitler, sıkı port normalizasyonu ve CLI/HTML sanitizasyonu
+        ├── wildcard.js          # Bit bazlı CIDR, subnet mask ve wildcard hesaplayıcı
         └── generators/
-            ├── cisco.js            # Cisco IOS CLI kod üreticisi
-            ├── juniper.js          # Juniper JunOS script üreticisi
-            └── huawei.js           # Huawei VRP script üreticisi
+            ├── cisco.js         # Cisco IOS / IOS-XE CLI üreticisi (fail-closed, 7-bit ASCII)
+            ├── huawei.js        # Huawei VRP CLI üreticisi (explicit deny ip, neq dönüşümü)
+            └── juniper.js       # Juniper JunOS hiyerarşik firewall filter üreticisi
 ```
 
 ---
 
 ## Otomatik Testleri Çalıştırma
 
-Projedeki ağ matematiği, CIDR kapsama cebiri ve kural eşleşme motorunu uçtan uca doğrulamak için Node.js master test yürütücüsünü çalıştırabilirsiniz:
+Tüm sayaçlar fiilen çalışan gerçek testlerden dinamik olarak hesaplanır (sabit kodlu skor bulunmaz):
 
 ```bash
-node run_all_release_tests.js
+# Birim & entegrasyon test paketi (63 test: çekirdek, 3 üretici, parser, şablonlar, güvenlik, i18n)
+npm run test:unit
+
+# Tam sürüm kapısı (1000 çok-alanlı property, 100 differential, 50 fuzz, 15 gerçek mutasyon, self-test)
+npm run test:release
+
+# Sıfır bağımlılıklı yerleşik V8 Inspector kapsam kapısı (>=%80 satır, >=%85 fonksiyon)
+npm run test:coverage
+
+# Yerel Python sunucu güvenlik, allowlist, symlink, Host ve başlık testleri
+python -m unittest discover -s tests -v
+
+# Canlı Chromium Playwright E2E testi (server.py çalışırken)
+npm run test:e2e
 ```
 
-Ayrıca uçtan uca düğüm testlerini çalıştırmak için:
-```bash
-node test_runner_node.js
-```
-
-Beklenen çıktı:
-```text
-==================================================================
-  FINAL RELEASE GATE SCORECARD REPORT
-==================================================================
-PRODUCTION IMPORT:               PASS
-INTEGRATION:                     44/44 PASS
-NEGATIVE:                        17/17 PASS
-PROPERTY:                        1000/1000 PASS
-MUTATION:                        15/15 KILLED (%100.0)
-FUZZ:                            50/50 PASS
-PARSER E2E:                      10/10 PASS
-SIMULATOR DIFFERENTIAL:          21/21 PASS
-SECURITY:                        11/11 PASS
-DISABLED INDEX:                  5/5 PASS
-HOST /32:                        3/3 PASS
-PORT INTERVAL:                   15/15 PASS
-PROTOCOL:                        3/3 PASS
-ICMP:                            2/2 PASS
-RUNNER SELF TEST:                PASS
-
-==================================================================
-  FINAL DECISION: PASS
-==================================================================
-```
+### Kapsam ve Sınırlamalar
+- Mevcut kapsam: IPv4 Standard/Extended ACL'ler, statik tek-paket ilk-eşleşme simülasyonu, çok boyutlu gölgeleme analizi ve Cisco IOS / Juniper JunOS / Huawei VRP CLI üretimi.
+- IPv6 ACL'ler, `object-group` genişletmesi, `time-range`/`dscp` çalışma zamanı değerlendirmesi ve durumlu (stateful) oturum tablosu simülasyonu kapsam dışındadır.
 
 ---
 
 ## Lisans
 
-Bu proje **GNU General Public License v3.0 (GPL-3.0)** ile lisanslanmıştır. Eğitim ve kurumsal ağ mühendisliği kullanımı için tamamen açık kaynaklıdır.
+Bu proje **GNU General Public License v3.0 (GPL-3.0)** ile lisanslanmıştır. Ayrıntılar için [LICENSE](./LICENSE) dosyasına bakınız.
 
 ---
 
@@ -169,130 +147,41 @@ Bu proje **GNU General Public License v3.0 (GPL-3.0)** ile lisanslanmıştır. E
 
 <br>
 
-# ACL Generator - Enterprise Network Access Control List Builder & Security Console
+# ACL Generator - Enterprise Network ACL Builder, Security Analyzer & Simulator
 
-> **Advanced ACL Construction, Analysis, and Packet Simulation Console for Network Engineers, Cybersecurity Specialists, and Network Students**
+> **Zero-Telemetry, Air-Gap Ready Multi-Vendor ACL Builder, Static Policy Analyzer, Reverse Parser, and Packet Simulator for Network Engineers, Security Specialists, and Students**
 
-<img width="1916" height="927" alt="image" src="https://github.com/user-attachments/assets/d845ec33-db54-4b75-98d0-3e099f469b14" />
+### Core Capabilities
 
----
+1. **Bit-Accurate Wildcard & CIDR Math:** Converts contiguous subnet masks (`255.255.240.0`, `/24`, `/0`) and wildcards accurately while rejecting silent widening of non-contiguous masks.
+2. **Policy Shadowing & Static Security Risk Analysis:** Detects full/partial shadowing, duplicates, and high-risk permits while separating intentional specific-before-general whitelist ordering (Generalization) from true partial conflicts (Correlation) with TCP `established` awareness.
+3. **Live Single-Packet First-Match Simulator:** Validates packet IPv4/port/ICMP/TCP `established` inputs and simulates first-match evaluation with explainable overridden-ACE diagnostics (including Huawei VRP default-permit fail-open awareness).
+4. **Hardened Reverse Cisco CLI Parser:** Parses both `show running-config` and `show access-lists` (sequence numbers, `(N matches)`, `, wildcard bits`, canonical bare Standard host rules) with fail-closed warnings/errors on unsupported constraints.
+5. **Multi-Vendor CLI Generation:** Generates fail-closed **Cisco IOS / IOS-XE**, hierarchical **Juniper JunOS**, and **Huawei VRP** (with explicit final `deny ip`, `neq` → `lt`+`gt` expansion, and multi-code ICMP mapping notes) configurations.
+6. **Zero Telemetry & Offline Ready:** No Google Analytics, no external Google Fonts, strict Content-Security-Policy, and hardened loopback-only `server.py`.
 
-### What Does It Do and What Problems Does It Solve?
-
-Building Access Control Lists (ACLs) manually on Cisco, Juniper, or Huawei network equipment is time-consuming, complex, and prone to human error.
-
-`ACL Generator` solves the following core problems faced daily by network engineers, security specialists, and students:
-
-1. **Eliminates Complex Wildcard Mask Calculations:**  
-   Instantly calculates accurate bitwise conversions from Subnet Masks (`255.255.240.0`) to Wildcard Masks (`0.0.15.255`) and CIDR notation (`/24`).
-2. **Prevents Shadowed Security Rules:**  
-   Automatically analyzes if a broader rule written above (e.g. `permit ip any any`) invalidates subsequent rules, preventing security vulnerabilities.
-3. **Provides Real-Time Traffic Packet Simulation:**  
-   Simulates test packets (`Src IP`, `Dst IP`, `Protocol`, `Port`) live before deploying rules to routers or firewalls to verify whether traffic will be `PERMITTED` or `DENIED`.
-4. **Explainable Policy Diagnostics:**  
-   Step-by-step diagnostic breakdown explaining why lower conflicting ACE rules were bypassed due to first-match evaluation logic.
-5. **Reverse CLI Parser:**  
-   Converts existing raw Cisco CLI command outputs into an interactive visual rule table with a single click.
-6. **Multi-Vendor Equipment Support:**  
-   Generates copy-paste-ready CLI configuration scripts for **Cisco IOS**, **Juniper JunOS**, and **Huawei VRP** equipment in one click.
-7. **Educational and Accurate Placement Guidance:**  
-   Teaches proper placement rules (Standard ACL near Destination, Extended ACL near Source) and `Implicit Deny` mechanics via visual Syslog alerts.
-
----
-
-### Key Features
-
-- **100vh Full-Screen NOC Console:** Enterprise engineering dashboard with a dark slate theme (`#0b0f19`) fitting 100% of the screen without page scrollbars.
-- **Live Packet Simulator:** Test TCAM hardware matching instantly by entering Source/Destination IP and port parameters.
-- **💡 Explainable Diagnostics:** Visual breakdown explaining the decision logic behind matching rules and overridden lower ACEs.
-- **🛡️ Static Security Risk Engine:** Automatically flags high-risk permits granting administrative SSH/Telnet access (`TCP/22`, `TCP/23`) to Management Subnets (`10.20.40.0/24`).
-- **Reverse Command Parser:** Import raw Cisco CLI outputs directly into active rule buffers.
-- **Multi-Language Engine:** Seamless toggle between Turkish (`TR`) and English (`EN`) with a single click.
-
----
-
-### Online Instant Usage (GitHub Pages)
-
-Click below to use the application directly in your browser:
-
-👉 **[https://furrkanyasar.github.io/acl-generator/](https://furrkanyasar.github.io/acl-generator/)**
-
----
-
-### How to Run Locally on Your Computer
-
-If you want to run the application locally on your computer:
-
-#### Prerequisites
-- Any modern web browser (Google Chrome, Microsoft Edge, Mozilla Firefox, etc.).
-- Python 3.x (to run local dev server).
-- Node.js (to run master test suite).
-
-#### Step-by-Step Installation and Usage
-
-1. **Clone or Download Project:**
-   ```bash
-   git clone https://github.com/furrkanyasar/acl-generator.git
-   cd acl-generator
-   ```
-
-2. **Start Local Server:**
-   Run the local Python server inside the folder:
-   ```bash
-   python server.py
-   ```
-
-3. **Open in Browser:**
-   Navigate to the following address in your browser:
-   ```text
-   http://localhost:8000
-   ```
-
----
-
-### Automated Unit Testing
-
-To run the full end-to-end master test suite (interval algebra, property tests, parser E2E, and adversarial mutations):
+### Running Locally
 
 ```bash
-node run_all_release_tests.js
+git clone https://github.com/furrkanyasar/acl-generator.git
+cd acl-generator
+python server.py
 ```
 
-To run end-to-end node suite tests:
+Open `http://127.0.0.1:8000` in your browser. (`server.py` is strictly loopback-only with strict origin-form path allowlisting, symlink containment, and security headers; direct `file://` loading is not supported due to browser ES Module CORS restrictions.)
+
+### Automated Verification
+
 ```bash
-node test_runner_node.js
+npm run test:unit
+npm run test:release
+npm run test:coverage
+python -m unittest discover -s tests -v
+npm run test:e2e
 ```
-
-Expected output:
-```text
-==================================================================
-  FINAL RELEASE GATE SCORECARD REPORT
-==================================================================
-PRODUCTION IMPORT:               PASS
-INTEGRATION:                     44/44 PASS
-NEGATIVE:                        17/17 PASS
-PROPERTY:                        1000/1000 PASS
-MUTATION:                        15/15 KILLED (%100.0)
-FUZZ:                            50/50 PASS
-PARSER E2E:                      10/10 PASS
-SIMULATOR DIFFERENTIAL:          21/21 PASS
-SECURITY:                        11/11 PASS
-DISABLED INDEX:                  5/5 PASS
-HOST /32:                        3/3 PASS
-PORT INTERVAL:                   15/15 PASS
-PROTOCOL:                        3/3 PASS
-ICMP:                            2/2 PASS
-RUNNER SELF TEST:                PASS
-
-==================================================================
-  FINAL DECISION: PASS
-==================================================================
-```
-
----
 
 ### License
 
-Distributed under the **GNU General Public License v3.0 (GPL-3.0)**. Open-source for educational and professional network engineering use.
+Distributed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](./LICENSE).
 
 </details>
